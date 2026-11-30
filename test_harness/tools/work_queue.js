@@ -8,10 +8,10 @@
  *
  *   node test_harness/tools/work_queue.js                      open Issues grouped by kind (the current-work query a new session starts with)
  *   node test_harness/tools/work_queue.js --kind customer-defect [--json]
- *   node test_harness/tools/work_queue.js history --since 2026-11-01   merged PRs since a date (the on-demand chronology; replaces appending to TIMELINE.md)
+ *   node test_harness/tools/work_queue.js history --since 2026-11-01   merged PRs, and commits pushed to main without one, since a date (the on-demand chronology; replaces appending to TIMELINE.md)
  *   node test_harness/tools/work_queue.js check                online Issue-integrity check (needs network; NOT part of the application suite)
  *
- * The pure functions (groupQueue, mergedSince, lintIssue) are exported and held offline by verify_workflow_contract.js, with planted bad cases.
+ * The pure functions (groupQueue, mergedSince, directCommits, lintIssue) are exported and held offline by verify_workflow_contract.js, with planted bad cases.
  */
 'use strict';
 const { execFileSync } = require('child_process');
@@ -76,6 +76,16 @@ function gh(path) {
   return all;
 }
 
+// Commits that reached main without a pull request (a direct push is part of the chronology too). `commits` are REST commit objects each given a `prs` array
+// (the pull requests GitHub associates with it); a merge commit of a pull request, or any commit that belongs to one, is not direct.
+function directCommits(commits, since) {
+  const t = Date.parse(since);
+  if (Number.isNaN(t)) throw new Error('bad --since date: ' + since);
+  return commits.filter(c => Date.parse(c.commit.committer.date) >= t && (c.prs || []).length === 0)
+    .sort((a, b) => Date.parse(a.commit.committer.date) - Date.parse(b.commit.committer.date))
+    .map(c => ({ date: c.commit.committer.date, sha: c.sha.slice(0, 7), title: c.commit.message.split('\n')[0] }));
+}
+
 function main(argv) {
   const [cmd] = argv[0] && !argv[0].startsWith('--') ? [argv[0]] : [''];
   const opt = n => { const i = argv.indexOf('--' + n); return i < 0 ? null : argv[i + 1]; };
@@ -83,8 +93,15 @@ function main(argv) {
   if (cmd === 'history') {
     const since = opt('since'); if (!since) { console.error('history needs --since YYYY-MM-DD'); return 2; }
     const rows = mergedSince(gh(`repos/${R}/pulls?state=closed&sort=updated&direction=desc`), since);
-    if (argv.includes('--json')) console.log(JSON.stringify(rows, null, 1));
-    else rows.forEach(r => console.log(`${r.merged_at.slice(0, 16)}  #${r.number}  ${r.sha}  ${r.title}`));
+    const recent = gh(`repos/${R}/commits?sha=main&since=${encodeURIComponent(new Date(since).toISOString())}&per_page=100`);
+    for (const c of recent) c.prs = gh(`repos/${R}/commits/${c.sha}/pulls`);
+    const direct = directCommits(recent, since);
+    if (argv.includes('--json')) console.log(JSON.stringify({ merged_pull_requests: rows, direct_commits_to_main: direct }, null, 1));
+    else {
+      rows.forEach(r => console.log(`${r.merged_at.slice(0, 16)}  #${r.number}  ${r.sha}  ${r.title}`));
+      if (direct.length) console.log('\nDirect commits to main (no pull request):');
+      direct.forEach(d => console.log(`${d.date.slice(0, 16)}  ${d.sha}  ${d.title}`));
+    }
     return 0;
   }
   const issues = gh(`repos/${R}/issues?state=open`);
@@ -105,5 +122,5 @@ function main(argv) {
   return 0;
 }
 
-module.exports = { groupQueue, mergedSince, lintIssue, KINDS };
+module.exports = { groupQueue, mergedSince, directCommits, lintIssue, KINDS };
 if (require.main === module) process.exit(main(process.argv.slice(2)));

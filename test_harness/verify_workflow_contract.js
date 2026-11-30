@@ -24,7 +24,7 @@
  */
 'use strict';
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const { groupQueue, mergedSince, lintIssue } = require('./tools/work_queue.js');
+const { groupQueue, mergedSince, directCommits, lintIssue } = require('./tools/work_queue.js');
 const ROOT = process.env.BTNYC_ROOT ? path.resolve(process.env.BTNYC_ROOT) : path.resolve(__dirname, '..');
 let passed = 0, failed = 0;
 const check = (label, ok, detail) => { if (ok) { passed++; console.log('  ✓ ' + label); } else { failed++; console.log('  ✗ ' + label + (detail ? ' -- ' + detail : '')); } };
@@ -118,6 +118,11 @@ check('... leaves out pull requests and closed Issues, and shows unlabelled ones
 const pulls = [{ number: 1, title: 'old', merged_at: '2026-10-01T00:00:00Z', merge_commit_sha: 'aaaaaaaa1' }, { number: 3, title: 'b', merged_at: '2026-11-20T00:00:00Z', merge_commit_sha: 'cccccccc3' }, { number: 2, title: 'a', merged_at: '2026-11-10T00:00:00Z', merge_commit_sha: 'bbbbbbbb2' }, { number: 4, title: 'closed unmerged', merged_at: null }];
 const h = mergedSince(pulls, '2026-11-01');
 check('the history lists merged PRs from the date, oldest first, never unmerged or earlier ones', h.map(p => p.number).join() === '2,3' && h[0].sha === 'bbbbbbb');
+const mk = (sha, date, msg, prs) => ({ sha: sha + '0000000', commit: { committer: { date }, message: msg }, prs });
+const cm = [mk('aaaaaaa', '2026-11-05T10:00:00Z', 'direct fix\n\nbody', []), mk('bbbbbbb', '2026-11-06T10:00:00Z', 'inside a PR', [{ number: 9 }]), mk('ccccccc', '2026-10-01T10:00:00Z', 'too old, direct', []), mk('ddddddd', '2026-11-07T10:00:00Z', 'second direct', [])];
+check('history also lists commits pushed to main with no pull request, oldest first, with the first line only', JSON.stringify(directCommits(cm, '2026-11-01').map(d => d.title)) === JSON.stringify(['direct fix', 'second direct']));
+check('planted: a commit that belongs to a pull request is not reported as direct, and an old one is out of the window', !directCommits(cm, '2026-11-01').some(d => d.title === 'inside a PR' || d.title === 'too old, direct'));
+check('planted: a bad date is an error for the direct-commit view too', (() => { try { directCommits(cm, 'soon'); return false; } catch (e) { return true; } })());
 check('planted: a bad date is an error, not an empty history', (() => { try { mergedSince(pulls, 'soon'); return false; } catch (e) { return true; } })());
 
 // ---- 6. filing references (the ratchets' "ticketed" rule) ---------------------------------------------------------------------------------------------------------
