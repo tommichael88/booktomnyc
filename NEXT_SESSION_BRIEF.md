@@ -1,3 +1,5 @@
+> **FROZEN HISTORICAL / LEGACY — NOT LIVE AUTHORITY.** This brief was already history (T198); it is kept for the record. Nothing is added to this file. Current work is a GitHub Issue (`node test_harness/tools/work_queue.js`); what changed and why is in pull requests, commits and Actions runs (`node test_harness/tools/work_queue.js history --since YYYY-MM-DD`). Entries of the old ledger are cited as `LEGACY-LEDGER-n`, never a bare `#n`. Frozen by PR #98 (tracker Issue #31); the text below is unchanged.
+
 # NEXT_SESSION_BRIEF.md — T198: customer correctness, preserved history, and owner-only decisions
 
 > **Status (2026-11-09): Tracks A1, A2, B and C are complete** (TIMELINE T198, T198 (A2); `BRANCH_PRESERVATION_REVIEW_T198.md`). The live queue and the authority statement are in `CLAUDE.md`. This brief is kept as history; do not re-run its tracks.

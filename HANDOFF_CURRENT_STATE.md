@@ -1,3 +1,5 @@
+> **FROZEN HISTORICAL / LEGACY — NOT LIVE AUTHORITY.** This is the last recorded checkpoint, not live truth; verify anything below against the repository and the open Issues. Nothing is added to this file. Current work is a GitHub Issue (`node test_harness/tools/work_queue.js`); what changed and why is in pull requests, commits and Actions runs (`node test_harness/tools/work_queue.js history --since YYYY-MM-DD`). Entries of the old ledger are cited as `LEGACY-LEDGER-n`, never a bare `#n`. Frozen by PR #98 (tracker Issue #31); the text below is unchanged.
+
 # HANDOFF_CURRENT_STATE.md — closeout of the T174 landing session (2026-10-14)
 
 Written for a fresh Claude session. It records what is true of the repository **as observed**, not what was intended. It is not a victory report. Where a claim was not run or read, it says so.

@@ -35,8 +35,18 @@ const check = (label, ok, detail) => { if (ok) { passed++; console.log('  ✓ ' 
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 const exists = rel => fs.existsSync(path.join(ROOT, rel));
 
-const MAINTAINED = ['COMPONENT_LAYER_MAP.md', 'HANDOFF_CURRENT_STATE.md', 'ssot/ENTITY_FIRST_DESIGN_NOTE.md', 'ssot/COVERAGE_REPORT.md', 'ssot/MIGRATION_REPORT.md', 'ssot/TRANSITION_DUALSOURCE.md', 'legacy/README.md'];
+const MAINTAINED = ['COMPONENT_LAYER_MAP.md', 'ssot/ENTITY_FIRST_DESIGN_NOTE.md', 'ssot/COVERAGE_REPORT.md', 'ssot/MIGRATION_REPORT.md', 'ssot/TRANSITION_DUALSOURCE.md', 'legacy/README.md'];
 const HISTORICAL = ['SESSION_PLAN.md', 'RESHAPE_SCOPE_S1_S6.md'];
+// Frozen at the Issues-based workflow cutover (PR #98): evidence, not authority. Each opens with a banner that says so and names where live work is (see frozenProblem).
+const FROZEN = ['PENDING_DECISIONS.md', 'TIMELINE.md', 'HANDOFF_CURRENT_STATE.md', 'NEXT_SESSION_BRIEF.md'];
+// @returns {string|null} why a frozen file does not label itself, or null.
+function frozenProblem(text) {
+  const lines = text.split('\n'), at = lines.findIndex(l => /^> \*\*FROZEN HISTORICAL \/ LEGACY \u2014 NOT LIVE AUTHORITY\.\*\*/.test(l));
+  if (at < 0) return 'no FROZEN HISTORICAL / LEGACY banner';
+  if (at > 2) return 'the banner is on line ' + (at + 1) + ', not at the top';
+  if (!/work_queue\.js/.test(lines[at]) || !/LEGACY-LEDGER-n/.test(lines[at])) return 'the banner does not name where live work is (work_queue.js) or how entries are cited (LEGACY-LEDGER-n)';
+  return null;
+}
 const SHORTHAND_DIRS = ['', 'test_harness/', 'modules/', 'ssot/', 'ssot/migration/', 'ssot/derived/', 'schema/', 'archive/', 'test_harness/tools/', 'test_harness/tools/entity_first/', 'legacy/', 'legacy/catalogs/', 'legacy/pages/', 'legacy/qqb/', '.github/workflows/'];
 // modules the Layer Map names as targets of the migration (not yet files)
 const TARGET_MODULES = ['confidence_engine.js', 'composer.js', 'recovery_engine.js', 'route_builder.js'];
@@ -103,9 +113,12 @@ for (const d of HISTORICAL) {
 }
 {
   const rootDocs = fs.readdirSync(ROOT).filter(f => /\.md$/.test(f));
-  const strays = rootDocs.filter(d => !MAINTAINED.includes(d) && !HISTORICAL.includes(d) && !['PENDING_DECISIONS.md', 'TIMELINE.md', 'SECURITY.md', 'css_extras_Privacy_Policy_inline_markdown_code.md', 'README.md'].includes(d)).filter(d => unresolved(read(d), d).length > 0);
+  const strays = rootDocs.filter(d => !MAINTAINED.includes(d) && !HISTORICAL.includes(d) && !FROZEN.includes(d) && !['SECURITY.md', 'css_extras_Privacy_Policy_inline_markdown_code.md', 'README.md'].includes(d)).filter(d => unresolved(read(d), d).length > 0);
   check('no other root document has unresolved file references without being declared (' + (strays.join(', ') || 'none') + ')', strays.length === 0, strays.join(', '));
 }
+
+console.log('\n4b. Frozen documents are labelled as frozen (not live authority)');
+for (const d of FROZEN) { const why = frozenProblem(read(d)); check(d + ' opens with the FROZEN HISTORICAL / LEGACY banner naming the live source of work' + (why ? ' (' + why + ')' : ''), why === null, why); }
 
 console.log('\n5. The finding: the file the design note named was never written');
 {
@@ -126,6 +139,14 @@ console.log('\n6. Non-vacuity: each check can fail');
   check('... and accepts it when the line scopes it as a target', unscopedTargets('`route_builder.js` is the target module the next slice extracts.').length === 0);
   const mutated = read('ssot/ENTITY_FIRST_DESIGN_NOTE.md') + '\nthe original maps are preserved verbatim in `ssot/migration/legacy_encodings.json`.\n';
   check('the original false sentence, restored, is found as an unresolved reference', unresolved(mutated, 'ssot/ENTITY_FIRST_DESIGN_NOTE.md').includes('ssot/migration/legacy_encodings.json'));
+  {
+    const banner = read('TIMELINE.md').split('\n').find(l => /^> \*\*FROZEN HISTORICAL/.test(l)) || '';
+    const body = read('TIMELINE.md').replace(banner + '\n\n', '');
+    check('the frozen check finds a file whose banner was removed', frozenProblem(body) === 'no FROZEN HISTORICAL / LEGACY banner');
+    check('... a banner pushed below the opening lines', /not at the top/.test(frozenProblem('# Title\n\ntext\n\n' + banner + '\n') || ''));
+    check('... a banner that does not say where live work is', /does not name where live work is/.test(frozenProblem('> **FROZEN HISTORICAL / LEGACY \u2014 NOT LIVE AUTHORITY.** Old file.\n') || ''));
+    check('... and accepts the real banner', frozenProblem(banner + '\n\n# T\n') === null);
+  }
 }
 
 console.log('\n[Documentation: current-state references resolve; history is labelled] ' + passed + ' passed, ' + failed + ' failed (of ' + (passed + failed) + ' checks)');

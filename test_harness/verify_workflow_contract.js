@@ -74,8 +74,15 @@ check(`all ${fixture.rows.length} rows account for all ${ids.length} IDs, none u
 
 // ---- 2. frozen history ----------------------------------------------------------------------------------------------------------------------------------------
 console.log('\n2. The legacy ledger is frozen history');
-check('PENDING_DECISIONS.md equals the bytes recorded at cutover (no routine appends; an amendment is a deliberate fixture change)', sha(ledgerBuf) === fixture.frozen_ledger_sha256);
-check('planted: one appended line changes the hash', sha(Buffer.concat([ledgerBuf, Buffer.from('\n### #999 — a new entry\n')])) !== fixture.frozen_ledger_sha256);
+const BANNER = /^> \*\*FROZEN HISTORICAL \/ LEGACY[^\n]*\n\n/;
+const bodyOf = buf => Buffer.from(buf.toString('utf8').replace(BANNER, ''), 'utf8');
+for (const [file, want] of Object.entries(fixture.frozen_body_sha256)) {
+    check(`${file}: apart from its FROZEN banner it is byte-identical to the pre-cutover file (history preserved; an amendment is a deliberate fixture change)`, sha(bodyOf(fs.readFileSync(path.join(ROOT, file)))) === want);
+}
+const ledgerBodyBuf = bodyOf(ledgerBuf);
+check('planted: one appended line changes the hash', sha(Buffer.concat([ledgerBodyBuf, Buffer.from('\n### #999 — a new entry\n')])) !== fixture.frozen_body_sha256['PENDING_DECISIONS.md']);
+check('planted: an edited word in the body changes the hash', sha(Buffer.from(ledgerBodyBuf.toString('utf8').replace('Pending Decisions', 'Pending Choices'), 'utf8')) !== fixture.frozen_body_sha256['PENDING_DECISIONS.md']);
+check('the banner is removed alone: a file without one hashes the same as with one', sha(bodyOf(Buffer.concat([Buffer.from('> **FROZEN HISTORICAL / LEGACY — x.**\n\n'), ledgerBodyBuf]))) === sha(ledgerBodyBuf));
 
 // ---- 3. Issue integrity rules ---------------------------------------------------------------------------------------------------------------------------------
 console.log('\n3. Issue integrity rules');

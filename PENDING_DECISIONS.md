@@ -1,3 +1,5 @@
+> **FROZEN HISTORICAL / LEGACY — NOT LIVE AUTHORITY.** This is the old decision ledger, kept as evidence of what was decided and on what default; it is not a queue and no entry here is open work. Nothing is added to this file. Current work is a GitHub Issue (`node test_harness/tools/work_queue.js`); what changed and why is in pull requests, commits and Actions runs (`node test_harness/tools/work_queue.js history --since YYYY-MM-DD`). Entries of the old ledger are cited as `LEGACY-LEDGER-n`, never a bare `#n`. Frozen by PR #98 (tracker Issue #31); the text below is unchanged.
+
 # Pending Decisions — Consolidated, `T01–T118`
 
 ## Standing rule (the Operator, 2026-10-22 22:46 NY: "just get it done, its okay"): nothing on this list waits for you

@@ -5,9 +5,8 @@ Home-service quoting platform. The single-file page is `qr.html`; the catalog is
 ## Start here
 1. `PROJECT_CHARTER.html` — the Constitution
 2. `COMPONENT_LAYER_MAP.md` — architecture
-3. `TIMELINE.md` — work history (read the newest entries)
-4. `PENDING_DECISIONS.md` — open decisions
-5. `HANDOFF_CURRENT_STATE.md` — state at last closeout
+3. The work: GitHub Issues (`node test_harness/tools/work_queue.js`); what changed and why: pull requests, commits and Actions runs (`node test_harness/tools/work_queue.js history --since YYYY-MM-DD`)
+4. `TIMELINE.md`, `PENDING_DECISIONS.md`, `HANDOFF_CURRENT_STATE.md` — frozen history (evidence only, not instructions); ledger entries are cited as `LEGACY-LEDGER-n`
 
 ## Local setup
     npm install --prefix test_harness

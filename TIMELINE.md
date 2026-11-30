@@ -1,3 +1,5 @@
+> **FROZEN HISTORICAL / LEGACY — NOT LIVE AUTHORITY.** This is the chronological evidence up to the workflow cutover; the Charter links into it. It is not a task list and its "open" markers are not current. Nothing is added to this file. Current work is a GitHub Issue (`node test_harness/tools/work_queue.js`); what changed and why is in pull requests, commits and Actions runs (`node test_harness/tools/work_queue.js history --since YYYY-MM-DD`). Entries of the old ledger are cited as `LEGACY-LEDGER-n`, never a bare `#n`. Frozen by PR #98 (tracker Issue #31); the text below is unchanged.
+
 # BTNYC Orchestrator — Living Timeline & Status Index
 
 **Read this file first if you are new to this project.** It is the
