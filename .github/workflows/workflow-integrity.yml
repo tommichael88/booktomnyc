@@ -1,0 +1,44 @@
+name: Workflow integrity (online)
+
+# The online half of the Issues-based workflow's checks. It asks GitHub, so it is NOT part of the application suite
+# (that suite must stay network-independent). It runs weekly, on demand, and when the tool or the accounting changes:
+#   check -- every open Issue passes the integrity rules (a decision has a real default; a migrated Issue cites ledger entries as LEGACY-LEDGER-n)
+#   refs  -- every accounting mapping and every `issue:n` a ratchet cites exists, is the right kind of item, and an active one is open
+# Read-only: it creates nothing and writes nothing.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 9 * * 1"
+  pull_request:
+    branches: [ "main" ]
+    paths:
+      - "test_harness/tools/work_queue.js"
+      - "test_harness/_ledger_ref.js"
+      - "test_harness/fixtures/legacy_ledger_accounting.json"
+      - ".github/workflows/workflow-integrity.yml"
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: workflow-integrity-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integrity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Open Issues pass the integrity rules
+        run: node test_harness/tools/work_queue.js check
+      - name: References resolve to the right kind of open item
+        run: node test_harness/tools/work_queue.js refs

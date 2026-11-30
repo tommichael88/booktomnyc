@@ -49,6 +49,7 @@ jobs:
       - name: Full suite, compared with the recorded baseline
         env:
           ONLY: ${{ inputs.only }}
+          BTNYC_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}   # the change under test: a push is judged from its "before" SHA, a pull request from its base (see verify_qr_build_version_freshness.js)
           BTNYC_DETECTOR_TIMEOUT_MS: "1500000"   # the conformance test runs its detectors in child processes; a hosted runner needs far more than the 150 s default
         run: |
           args=(--out suite_ci.tsv --compare archive/suite_T198.tsv --jobs 2 --timeout 1800)   # the two browser-half gaps are acknowledged in the baseline and listed in the summary; any pass->fail or red->worse fails the job

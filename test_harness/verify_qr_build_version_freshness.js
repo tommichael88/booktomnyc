@@ -13,7 +13,8 @@
  * condition is read from the change itself: if the change under test (base..HEAD) modifies qr.html, the marker declared at HEAD must differ from the one at
  * base. Same defect, same scope (qr.html), same remedy (bump the marker in the change); no ledger entry is consulted or required.
  *
- * BASE. BTNYC_BASE (any ref or SHA) if set; otherwise the merge-base of HEAD with origin/main when that is not HEAD itself; otherwise HEAD's first parent
+ * BASE. BTNYC_BASE (any ref or SHA; CI sets it to the push's `before` SHA or the pull request's base SHA, so a push of several commits is judged whole: A->B->C where B edits qr.html
+ * and C touches only docs is caught) if set and not all zeros; otherwise the merge-base of HEAD with origin/main when that is not HEAD itself; otherwise HEAD's first parent
  * (a push to main, or the merge commit a pull-request run checks out). When no base can be found (a shallow local clone with no origin/main) the diff
  * cannot be measured: that is reported as NOT VERIFIED, and under CI (GITHUB_ACTIONS set) it is a failure, because the workflow checks out full history.
  *
@@ -41,7 +42,8 @@ function needsBump({ changedFiles, baseMarker, headMarker }) {
     if (headMarker == null) { probs.push('QR_BUILD_VERSION is not declared at HEAD (or not in the form const QR_BUILD_VERSION = \'...\')'); return probs; }
     if (!MARKER_FORMAT.test(headMarker)) probs.push(`marker '${headMarker}' is not a ticket (T123), pull request (PR123) or commit id`);
     const touched = changedFiles.filter(f => WATCHED.includes(f));
-    if (touched.length && baseMarker != null && headMarker === baseMarker) {
+    if (touched.length && baseMarker == null) probs.push(`${touched.join(', ')} changed but the base declares no QR_BUILD_VERSION to compare with: the check cannot pass silently`);
+    else if (touched.length && headMarker === baseMarker) {
         probs.push(`${touched.join(', ')} changed and QR_BUILD_VERSION is still '${headMarker}': bump it (modules/nlp_engine.js) in this change`);
     }
     return probs;
@@ -54,6 +56,7 @@ const planted = [
     ['qr.html edited, marker unchanged -> reported', { changedFiles: ['qr.html'], baseMarker: 'T198', headMarker: 'T198' }, /still 'T198'/],
     ['qr.html edited with other files, marker unchanged -> reported', { changedFiles: ['README.md', 'qr.html'], baseMarker: 'PR98', headMarker: 'PR98' }, /still 'PR98'/],
     ['marker not declared at HEAD -> reported', { changedFiles: ['qr.html'], baseMarker: 'T198', headMarker: null }, /not declared/],
+    ['qr.html edited and the base has no marker to compare with -> reported, not silently passed', { changedFiles: ['qr.html'], baseMarker: null, headMarker: 'PR99' }, /cannot pass silently/],
     ['marker in an unrecognised form -> reported', { changedFiles: [], baseMarker: 'T198', headMarker: 'latest' }, /not a ticket/],
 ];
 for (const [label, input, re] of planted) { const p = needsBump(input); check('planted: ' + label, p.length > 0 && re.test(p.join(' ')), JSON.stringify(p)); }
@@ -72,11 +75,17 @@ function tryGit(args) { try { return git(args); } catch (e) { return null; } }
 function resolveBase() {
     const head = tryGit(['rev-parse', 'HEAD']);
     if (!head) return { error: 'not a git checkout' };
-    if (process.env.BTNYC_BASE) { const b = tryGit(['rev-parse', '--verify', process.env.BTNYC_BASE + '^{commit}']); return b ? { head, base: b, how: 'BTNYC_BASE' } : { error: `BTNYC_BASE=${process.env.BTNYC_BASE} is not a commit here` }; }
+    const given = (process.env.BTNYC_BASE || '').trim();
+    let note = '';
+    if (given && !/^0+$/.test(given)) {                    // an all-zero SHA is what GitHub sends as `before` for a new branch: no base to give
+        const b = tryGit(['rev-parse', '--verify', given + '^{commit}']);
+        if (b) return { head, base: b, how: 'BTNYC_BASE (the push\'s "before" SHA, or the pull request\'s base)' };
+        note = ` (BTNYC_BASE=${given.slice(0, 8)} is not a commit here, e.g. after a force-push; fell back)`;
+    }
     const mb = tryGit(['merge-base', 'HEAD', 'origin/main']);
-    if (mb && mb !== head) return { head, base: mb, how: 'merge-base with origin/main' };
+    if (mb && mb !== head) return { head, base: mb, how: 'merge-base with origin/main' + note };
     const parent = tryGit(['rev-parse', '--verify', 'HEAD^1^{commit}']);
-    if (parent) return { head, base: parent, how: 'first parent of HEAD' };
+    if (parent) return { head, base: parent, how: 'first parent of HEAD (covers ONE commit; CI passes BTNYC_BASE so a multi-commit push is covered whole)' + note };
     return { error: 'no base commit available (shallow clone with no origin/main?)' };
 }
 function markerAt(rev) {

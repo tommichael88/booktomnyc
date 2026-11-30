@@ -24,7 +24,7 @@
  */
 'use strict';
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const { groupQueue, mergedSince, directCommits, lintIssue } = require('./tools/work_queue.js');
+const { groupQueue, mergedSince, directCommits, lintIssue, refProblems, collectRefs } = require('./tools/work_queue.js');
 const ROOT = process.env.BTNYC_ROOT ? path.resolve(process.env.BTNYC_ROOT) : path.resolve(__dirname, '..');
 let passed = 0, failed = 0;
 const check = (label, ok, detail) => { if (ok) { passed++; console.log('  ✓ ' + label); } else { failed++; console.log('  ✗ ' + label + (detail ? ' -- ' + detail : '')); } };
@@ -42,8 +42,9 @@ function accountingProblems(ids, rows) {
   for (const [id, n] of seen) { if (n > 1) p.push(`doubly assigned: LEGACY-LEDGER-${id} has ${n} rows`); if (!ids.includes(id)) p.push(`phantom: LEGACY-LEDGER-${id} is not a ledger heading`); }
   for (const r of rows) {
     if (!OPEN.has(r.disposition) && !CLOSED.has(r.disposition)) p.push(`unknown disposition "${r.disposition}" for LEGACY-LEDGER-${r.id}`);
-    else if (OPEN.has(r.disposition) && !Number.isInteger(r.issue)) p.push(`falsely inactive: open LEGACY-LEDGER-${r.id} (${r.disposition}) has no Issue`);
+    else if (OPEN.has(r.disposition) && !(Number.isInteger(r.issue) && r.issue > 0)) p.push(`falsely inactive: open LEGACY-LEDGER-${r.id} (${r.disposition}) has no positive Issue number (${r.issue})`);
     else if (CLOSED.has(r.disposition) && r.issue != null) p.push(`falsely active: closed LEGACY-LEDGER-${r.id} (${r.disposition}) points at Issue ${r.issue}`);
+    if (r.tracked_as !== undefined && (r.tracked_as !== 'pull_request' || !OPEN.has(r.disposition))) p.push(`bad exception: LEGACY-LEDGER-${r.id} tracked_as "${r.tracked_as}" (only an open row may be tracked as a pull_request)`);
   }
   return p;
 }
@@ -70,6 +71,36 @@ check(`all ${fixture.rows.length} rows account for all ${ids.length} IDs, none u
   const odd = fixture.rows.map((r, i) => i === 0 ? { ...r, disposition: 'MAYBE' } : r);
   check('planted: an unknown disposition is reported', accountingProblems(ids, odd).some(s => s.startsWith('unknown')));
   check('planted: a phantom ID is reported', accountingProblems(ids, [...fixture.rows, { id: 99999, disposition: 'RESOLVED', issue: null }]).some(s => s.startsWith('phantom')));
+  check('planted: Issue number 0 or a negative one is not an Issue', accountingProblems(ids, fixture.rows.map((r, i) => i === 0 && OPEN.has(r.disposition) ? { ...r, issue: 0 } : (OPEN.has(r.disposition) && r.id === fixture.rows.find(x => OPEN.has(x.disposition)).id ? { ...r, issue: -3 } : r))).some(s => s.startsWith('falsely inactive')));
+  check('planted: a closed row cannot carry the pull_request exception, and an unknown exception is reported', accountingProblems(ids, fixture.rows.map(r => r.disposition === 'RESOLVED' && r.id === fixture.rows.find(x => x.disposition === 'RESOLVED').id ? { ...r, tracked_as: 'pull_request' } : r)).some(s => s.startsWith('bad exception')) && accountingProblems(ids, fixture.rows.map(r => r.id === 125 ? { ...r, tracked_as: 'wiki' } : r)).some(s => s.startsWith('bad exception')));
+  check('LEGACY-LEDGER-125 is typed as tracked in a pull request (the only such exception), so it is not read as a missing Issue', fixture.rows.filter(r => r.tracked_as).map(r => r.id).join() === '125' && accountingProblems(ids, fixture.rows).length === 0);
+}
+
+// ---- 2b. online reference integrity (the pure rule; the network scan is `work_queue.js refs`, deliberately not in the application suite) ------------------------------
+console.log('\n2b. Reference integrity rule (planted)');
+{
+  const world = { 10: { number: 10, state: 'open', body: 'LEGACY-LEDGER-7 and LEGACY-LEDGER-8' }, 11: { number: 11, state: 'closed', body: 'LEGACY-LEDGER-9' }, 12: { number: 12, state: 'open', pull_request: {}, body: '' }, 13: { number: 13, state: 'open', body: 'LEGACY-LEDGER-70' } };
+  const look = n => world[n] || null;
+  const R = (n, o = {}) => ({ number: n, source: 'x', active: true, expect: 'issue', needs: [], ...o });
+  check('an open Issue naming every mapped ledger entry is accepted', refProblems([R(10, { needs: [7, 8] })], look).length === 0);
+  check('planted: a number that does not exist is reported', refProblems([R(999999)], look).some(s => /does not exist/.test(s)));
+  check('planted: issue 0 and a negative number are reported', refProblems([R(0), R(-1)], look).length === 2);
+  check('planted: a pull request where an Issue is expected is reported', refProblems([R(12)], look).some(s => /is a pull request, not an Issue/.test(s)));
+  check('... but accepted when the mapping is typed as a pull request, and an Issue typed as a PR is reported', refProblems([R(12, { expect: 'pull_request' })], look).length === 0 && refProblems([R(10, { expect: 'pull_request' })], look).some(s => /typed as a pull request but is an Issue/.test(s)));
+  check('planted: a closed Issue behind an active obligation is reported, a closed one behind a historical citation is not', refProblems([R(11)], look).some(s => /closed but an active obligation/.test(s)) && refProblems([R(11, { active: false })], look).length === 0);
+  check('planted: an Issue that does not name a ledger entry the accounting maps to it is reported (7 is named, 9 is not)', refProblems([R(10, { needs: [7, 9] })], look).some(s => /does not name LEGACY-LEDGER-9/.test(s)) && refProblems([R(13, { needs: [7] })], look).some(s => /does not name LEGACY-LEDGER-7/.test(s)));
+  check('the references this repository holds are collected: every open accounting row (one per mapped Issue) is active and typed', (() => { const refs = collectRefs(ROOT); const open = fixture.rows.filter(r => OPEN.has(r.disposition)); return refs.filter(r => /legacy_ledger_accounting/.test(r.source)).length === new Set(open.map(r => r.issue)).size && refs.every(r => r.active); })());}
+
+// ---- 2c. the online workflow is read-only and separate from the application suite ---------------------------------------------------------------------------
+console.log('\n2c. The online integrity workflow is least-privilege and not part of the application suite');
+{
+  const wf = read('.github/workflows/workflow-integrity.yml'), suite = read('.github/workflows/application-suite.yml');
+  const perms = block => { const m = /^permissions:\n((?:[ \t]+\S.*\n)+)/m.exec(block); return m ? m[1] : null; };
+  const writes = block => (perms(block) || '').split('\n').filter(l => /:\s*write\b/.test(l));
+  check('the online workflow declares permissions and none of them is write', perms(wf) !== null && writes(wf).length === 0);
+  check('planted: a workflow granting a write permission, or none at all, is reported', writes('permissions:\n  contents: read\n  issues: write\n').length === 1 && perms('on: push\n') === null);
+  check('it runs the two online checks (check, refs) and the application suite does not call the network tool', /work_queue\.js check/.test(wf) && /work_queue\.js refs/.test(wf) && !/work_queue\.js/.test(suite));
+  check('the suite gives the freshness check the change under test (push "before" SHA or pull-request base)', /BTNYC_BASE:\s*\$\{\{\s*github\.event\.pull_request\.base\.sha\s*\|\|\s*github\.event\.before\s*\}\}/.test(suite));
 }
 
 // ---- 2. frozen history ----------------------------------------------------------------------------------------------------------------------------------------
@@ -95,6 +126,8 @@ const mig = body => ({ number: 40, labels: ['legacy-ledger'], body, trackerNumbe
 check('a migrated Issue with provenance and only code-spanned/tracker numbers passes', lintIssue(mig('**Legacy:** LEGACY-LEDGER-83 · [src](https://x/y#L1-L2) · tracker #31\nSee `#83` in the ledger.')).length === 0);
 check('planted: a migrated Issue with no LEGACY-LEDGER reference is reported', lintIssue(mig('just text')).length === 1);
 check('planted: a bare ledger number in a migrated Issue is reported (it would link to an unrelated GitHub number)', lintIssue(mig('LEGACY-LEDGER-83 and also #66 here')).some(s => /bare/.test(s)));
+check('a legitimate link to another Issue is accepted: a descriptive hyperlink and the issue:n form (the pilot #34 -> #94 case)', lintIssue(mig('LEGACY-LEDGER-185; the separate mapping review is [Issue 94](https://github.com/o/r/issues/94) (issue:94)')).length === 0);
+check('planted: the same cross-reference written as a bare number is the thing reported (collision rule kept)', lintIssue(mig('LEGACY-LEDGER-185; the mapping review is #94')).some(s => /bare #n.*94/.test(s)));
 
 // ---- 4. the forms ---------------------------------------------------------------------------------------------------------------------------------------------
 console.log('\n4. The forms carry the contract');

@@ -8,6 +8,7 @@
  *
  *   node test_harness/tools/work_queue.js                      open Issues grouped by kind (the current-work query a new session starts with)
  *   node test_harness/tools/work_queue.js --kind customer-defect [--json]
+ *   node test_harness/tools/work_queue.js refs                         online: every accounting mapping and `issue:n` citation exists, is the right kind of item, and an active one is open
  *   node test_harness/tools/work_queue.js history --since 2026-11-01   merged PRs, and commits pushed to main without one, since a date (the on-demand chronology; replaces appending to TIMELINE.md)
  *   node test_harness/tools/work_queue.js check                online Issue-integrity check (needs network; NOT part of the application suite)
  *
@@ -86,6 +87,43 @@ function directCommits(commits, since) {
     .map(c => ({ date: c.commit.committer.date, sha: c.sha.slice(0, 7), title: c.commit.message.split('\n')[0] }));
 }
 
+// Reference integrity (online). `refs`: [{ number, source, active, expect: 'issue'|'pull_request', needs: [legacy ids the Issue body must name] }]; `lookup(n)` returns the
+// GitHub object (issue or pull request) or null. A historical citation (active: false) may point at a closed Issue; an obligation that is still active may not, and a PR is
+// accepted only where the mapping says so (expect: 'pull_request'), so a mapping cannot quietly point at the wrong kind of thing.
+function refProblems(refs, lookup) {
+  const out = [];
+  for (const r of refs) {
+    const where = `${r.source}: #${r.number}`;
+    if (!Number.isInteger(r.number) || r.number <= 0) { out.push(`${where} is not a positive Issue number`); continue; }
+    const o = lookup(r.number);
+    if (!o) { out.push(`${where} does not exist`); continue; }
+    const isPr = !!o.pull_request, expect = r.expect || 'issue';
+    if (expect === 'issue' && isPr) out.push(`${where} is a pull request, not an Issue (open an Issue, or type the mapping tracked_as: pull_request)`);
+    else if (expect === 'pull_request' && !isPr) out.push(`${where} is typed as a pull request but is an Issue`);
+    if (r.active && o.state !== 'open') out.push(`${where} is ${o.state} but an active obligation still points at it (update the mapping, or reopen)`);
+    if (!isPr) for (const id of r.needs || []) if (!new RegExp('LEGACY-LEDGER-' + id + '(?!\\d)').test(String(o.body || ''))) out.push(`${where} does not name LEGACY-LEDGER-${id}, which the accounting maps to it`);
+  }
+  return out;
+}
+
+// The references a repository holds: the accounting's open mappings (active; the Issue must name every ledger entry mapped to it) and every `issue:n` a ratchet cites.
+function collectRefs(root) {
+  const fs = require('fs'), path = require('path'), refs = [];
+  const acc = JSON.parse(fs.readFileSync(path.join(root, 'test_harness/fixtures/legacy_ledger_accounting.json'), 'utf8'));
+  const open = new Set(['ACTIONABLE', 'EXTERNAL', 'ASSOCIATED']);
+  const byIssue = new Map();
+  for (const r of acc.rows) if (open.has(r.disposition)) { if (!byIssue.has(r.issue)) byIssue.set(r.issue, { ids: [], types: new Set() }); const e = byIssue.get(r.issue); e.ids.push(r.id); e.types.add(r.tracked_as || 'issue'); }
+  for (const [n, e] of byIssue) refs.push({ number: n, source: `legacy_ledger_accounting.json (LEGACY-LEDGER-${e.ids.join(', ')})`, active: true, expect: e.types.has('pull_request') ? 'pull_request' : 'issue', needs: e.types.has('pull_request') ? [] : e.ids });
+  const skip = new Set(['verify_workflow_contract.js', '_ledger_ref.js']);
+  const dirs = ['test_harness', 'test_harness/fixtures'];
+  for (const d of dirs) for (const f of fs.readdirSync(path.join(root, d))) {
+    if (skip.has(f) || !/\.(js|json)$/.test(f) || f === 'legacy_ledger_accounting.json') continue;
+    const text = fs.readFileSync(path.join(root, d, f), 'utf8');
+    for (const m of text.matchAll(/\bissue:(\d+)\b/g)) refs.push({ number: Number(m[1]), source: `${d}/${f}`, active: true, expect: 'issue', needs: [] });
+  }
+  return refs;
+}
+
 function main(argv) {
   const [cmd] = argv[0] && !argv[0].startsWith('--') ? [argv[0]] : [''];
   const opt = n => { const i = argv.indexOf('--' + n); return i < 0 ? null : argv[i + 1]; };
@@ -103,6 +141,15 @@ function main(argv) {
       direct.forEach(d => console.log(`${d.date.slice(0, 16)}  ${d.sha}  ${d.title}`));
     }
     return 0;
+  }
+  if (cmd === 'refs') {
+    const refs = collectRefs(require('path').resolve(__dirname, '../..'));
+    const cache = new Map();
+    const lookup = n => { if (!cache.has(n)) { try { cache.set(n, JSON.parse(execFileSync('gh', ['api', `repos/${R}/issues/${n}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 16 << 20 }))); } catch (e) { cache.set(n, null); } } return cache.get(n); };
+    const probs = refProblems(refs, lookup);
+    probs.forEach(p => console.log(p));
+    console.log(probs.length ? `${probs.length} reference problem(s) in ${refs.length} references` : `ok: ${refs.length} references resolve to the right kind of open item and the Issues name the ledger entries mapped to them`);
+    return probs.length ? 1 : 0;
   }
   const issues = gh(`repos/${R}/issues?state=open`);
   if (cmd === 'check') {
@@ -122,5 +169,5 @@ function main(argv) {
   return 0;
 }
 
-module.exports = { groupQueue, mergedSince, directCommits, lintIssue, KINDS };
+module.exports = { groupQueue, mergedSince, directCommits, lintIssue, refProblems, collectRefs, KINDS };
 if (require.main === module) process.exit(main(process.argv.slice(2)));
