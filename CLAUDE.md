@@ -5,7 +5,7 @@ Work lives in **GitHub Issues**; what changed and why lives in **pull requests, 
 ## Start here
 1. `PROJECT_CHARTER.html` — product direction and architectural law (`R-`, `P-`, `G-`). When sources conflict, apply `G-GOVERN-PRECEDENCE` and surface the specific disagreement.
 2. `COMPONENT_LAYER_MAP.md` — which module owns which concern. A change goes in the owning layer.
-3. The work: `node test_harness/tools/work_queue.js` (open Issues grouped by kind; `--kind architecture`, `--json`). What merged lately: `node test_harness/tools/work_queue.js history --since YYYY-MM-DD`. `gh issue list` fails in Claude Code sessions (GraphQL is blocked); the tool uses the REST API.
+3. The work: `node test_harness/tools/work_queue.js` (open Issues grouped by kind; `--kind architecture`, `--json`). What merged lately: `node test_harness/tools/work_queue.js history --since YYYY-MM-DD`; what was tried, rejected, reversed or learned: add `--lessons` (closed-unmerged PRs, `lesson`/`reversal` Issues, decisions, partial fixes) and follow the links to the PR/Issue/CI. `gh issue list` fails in Claude Code sessions (GraphQL is blocked); the tool uses the REST API.
 4. The Issue you were pointed at, and the PRs/commits it links. Read an Issue's "Evidence" links before acting on its claims: `A`/`L` evidence means named code exists / the old ledger said so, not that behaviour was re-measured.
 
 ## Frozen history (evidence, not instructions)
@@ -14,6 +14,7 @@ Work lives in **GitHub Issues**; what changed and why lives in **pull requests, 
 ## Working rules
 - One bounded customer-facing slice per PR. State the before/after behaviour and a counterexample that fails without the fix. Smallest correction in the owning layer.
 - PR body: `Refs #n` while any "done when" item is open; `Fixes #n` only when the PR completes all of them. Put the verification in the PR (the Actions run, the measurement). Do not add a Markdown diary.
+- When something material happens (an approach rejected or reverted, a decision overturned by a counterexample, a failure root-caused), write one short note once: the PR's "Outcome / learning" (2-5 lines, link the evidence), or a `lesson` Issue if it outlives the PR; write the conclusion before closing a PR unmerged. Everything else is derived. An unexplained flaky run is not a lesson.
 - A question only the operator can answer is a `decision-needed` Issue with a **Default in force**; work proceeds on the default. Ordinary engineering choices are yours (`G-GOVERN-AUTONOMY`); do not ask the operator to approve implementation.
 - `btnyc.json` is never hand-edited or `Read` (1.9 MB): query with `jq` or `ssot/` tools; write via `ssot/` tools. A price or label change is a behaviour change: record the measurement.
 - The Charter is amended only through `G-GOVERN-OVERRIDE`, old text preserved.

@@ -10,6 +10,7 @@
  *   node test_harness/tools/work_queue.js --kind customer-defect [--json]
  *   node test_harness/tools/work_queue.js refs                         online: every accounting mapping and `issue:n` citation exists, is the right kind of item, and an active one is open
  *   node test_harness/tools/work_queue.js history --since 2026-11-01   merged PRs, and commits pushed to main without one, since a date (the on-demand chronology; replaces appending to TIMELINE.md)
+ *   node test_harness/tools/work_queue.js history --since 2026-11-01 --lessons   the learnings: closed-unmerged PRs and why, lesson/reversal Issues, recorded decisions, and partial fixes still open (wins and losses live in GitHub; nothing is authored here)
  *   node test_harness/tools/work_queue.js check                online Issue-integrity check (needs network; NOT part of the application suite)
  *
  * The pure functions (groupQueue, mergedSince, directCommits, lintIssue) are exported and held offline by verify_workflow_contract.js, with planted bad cases.
@@ -87,6 +88,65 @@ function directCommits(commits, since) {
     .map(c => ({ date: c.commit.committer.date, sha: c.sha.slice(0, 7), title: c.commit.message.split('\n')[0] }));
 }
 
+// ---- wins AND lessons ----------------------------------------------------------------------------------------------------------------------------------------
+// A merged-PR changelog is not an engineering history: what was tried and rejected, what a counterexample reversed, and what a partial fix left open must be
+// discoverable too (TIMELINE.md's value). Everything here is DERIVED from GitHub objects the work already produces; the only capture is one short note, written
+// once when a lesson is material: an "Outcome / learning" paragraph in the PR, or an Issue labelled `lesson` (or `reversal`) for what outlives a PR. Pure; the
+// CLI fetches the objects, verify_workflow_contract.js plants (a)-(e) against it.
+const LESSON_LABELS = ['lesson', 'reversal'];
+const names = x => (x.labels || []).map(l => (typeof l === 'string' ? l : l.name));
+const squash = (s, n = 280) => { const t = String(s || '').replace(/<!--[\s\S]*?-->/g, ' ').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
+// The text under an "Outcome / learning" (or "Outcome"/"Learning") heading or bold lead-in, up to the next heading; '' when there is none or it is a placeholder.
+function outcomeNote(body) {
+  const m = /(?:^|\n)\s*(?:#{1,6}\s*|\*\*)\s*(?:outcome\s*(?:\/|and|&)?\s*learning|outcome|learning|lesson)[^\n]*\n([\s\S]*?)(?=\n\s*(?:#{1,6}\s|\*\*[^*\n]+\*\*)|$)/i.exec(String(body || ''));
+  const t = m ? squash(m[1]) : '';
+  return t.length < 12 || PLACEHOLDER.test(t) ? '' : t;
+}
+// `refs #n` in a PR body (not `fixes/closes/resolves #n`): the PR said it left that Issue's work unfinished.
+function partialRefs(body) {
+  const out = new Set(), t = String(body || '');
+  for (const m of t.matchAll(/(?:^|[^\w])refs?:?\s+#(\d+)/gi)) out.add(Number(m[1]));
+  for (const m of t.matchAll(/(?:fixes|closes|resolves)\s+#(\d+)/gi)) out.delete(Number(m[1]));
+  return [...out].sort((a, b) => a - b);
+}
+// pulls: REST pull objects (closed ones; `closing_note` may carry the closing comment); issues: REST issue objects of ANY state (pull requests among them are skipped).
+// Returns entries { date, kind: win|loss|lesson|decision, number, title, note, partial, unexplained }, oldest first. A closed-unmerged PR is ALWAYS listed (a loss
+// that is not written down shows as `unexplained`, it is never dropped); a merged PR is a win and lists the Issues it only `Refs`; an Issue labelled lesson/reversal
+// is a lesson in any state; a closed external-decision Issue is a recorded decision. An unlabelled flaky-CI Issue is none of these: only a diagnosed one is a lesson.
+function learningHistory(pulls, issues, since) {
+  const t = Date.parse(since);
+  if (Number.isNaN(t)) throw new Error('bad --since date: ' + since);
+  const open = new Set((issues || []).filter(i => !i.pull_request && i.state === 'open').map(i => i.number));
+  const out = [];
+  for (const p of pulls || []) {
+    const merged = !!p.merged_at, when = merged ? p.merged_at : p.closed_at;
+    if (!when || Date.parse(when) < t) continue;
+    if (merged) out.push({ date: when, kind: 'win', number: p.number, title: p.title, note: outcomeNote(p.body), partial: partialRefs(p.body).filter(n => open.has(n)), unexplained: false });
+    else if (p.state === 'closed') {
+      const note = outcomeNote(p.body) || squash(p.closing_note || '', 280);
+      out.push({ date: when, kind: 'loss', number: p.number, title: p.title, note, partial: [], unexplained: note.length < 12 });
+    }
+  }
+  for (const i of issues || []) {
+    if (i.pull_request) continue;
+    const ls = names(i), lesson = ls.some(l => LESSON_LABELS.includes(l)), decision = i.state === 'closed' && ls.includes('external-decision');
+    if (!lesson && !decision) continue;
+    const when = (i.state === 'closed' && i.closed_at) || i.created_at;
+    if (!when || Date.parse(when) < t) continue;
+    out.push({ date: when, kind: lesson ? 'lesson' : 'decision', number: i.number, title: i.title, note: squash(i.body, 420), partial: [], unexplained: false, reversal: ls.includes('reversal') });
+  }
+  return out.sort((a, b) => Date.parse(a.date) - Date.parse(b.date) || a.number - b.number);
+}
+// Problems with a lesson Issue (any state): it must say what was learned and point at the evidence a later reader follows (a PR/Issue/CI link or #n).
+function lessonProblems(issue) {
+  const ls = names(issue);
+  if (!ls.some(l => LESSON_LABELS.includes(l)) || issue.pull_request) return [];
+  const body = String(issue.body || ''), text = squash(body.replace(/https?:\/\/\S+|#\d+/g, ' '), 4000), p = [];
+  if (text.length < 80) p.push('a lesson states what was learned (a few lines: what was observed, what was tried and why it failed or was reversed, what is true now)');
+  if (!/(https?:\/\/\S+|(?:^|[^\w&])#\d+)/.test(body)) p.push('a lesson links its evidence (the PR, Issue or CI run it came from), so a later reader can follow it back');
+  return p;
+}
+
 // Reference integrity (online). `refs`: [{ number, source, active, expect: 'issue'|'pull_request', needs: [legacy ids the Issue body must name] }]; `lookup(n)` returns the
 // GitHub object (issue or pull request) or null. A historical citation (active: false) may point at a closed Issue; an obligation that is still active may not, and a PR is
 // accepted only where the mapping says so (expect: 'pull_request'), so a mapping cannot quietly point at the wrong kind of thing.
@@ -130,15 +190,38 @@ function main(argv) {
   const R = repo();
   if (cmd === 'history') {
     const since = opt('since'); if (!since) { console.error('history needs --since YYYY-MM-DD'); return 2; }
-    const rows = mergedSince(gh(`repos/${R}/pulls?state=closed&sort=updated&direction=desc`), since);
-    const recent = gh(`repos/${R}/commits?sha=main&since=${encodeURIComponent(new Date(since).toISOString())}&per_page=100`);
-    for (const c of recent) c.prs = gh(`repos/${R}/commits/${c.sha}/pulls`);
-    const direct = directCommits(recent, since);
-    if (argv.includes('--json')) console.log(JSON.stringify({ merged_pull_requests: rows, direct_commits_to_main: direct }, null, 1));
+    const lessons = argv.includes('--lessons');
+    const closed = gh(`repos/${R}/pulls?state=closed&sort=updated&direction=desc&per_page=100`);
+    const rows = mergedSince(closed, since);
+    let direct = [];
+    if (!lessons) {   // the per-commit PR lookup is one request each: only the full chronology needs it
+      const recent = gh(`repos/${R}/commits?sha=main&since=${encodeURIComponent(new Date(since).toISOString())}&per_page=100`);
+      for (const c of recent) c.prs = gh(`repos/${R}/commits/${c.sha}/pulls`);
+      direct = directCommits(recent, since);
+    }
+    // wins AND lessons: closed-unmerged PRs (with their closing comment), lesson/reversal Issues, closed decisions, and the Issues a merged PR only `Refs`
+    const iss = gh(`repos/${R}/issues?state=all&since=${encodeURIComponent(new Date(since).toISOString())}&per_page=100`);
+    for (const p of closed) if (!p.merged_at && p.closed_at && Date.parse(p.closed_at) >= Date.parse(since)) {
+      const cs = gh(`repos/${R}/issues/${p.number}/comments?per_page=100`); p.closing_note = cs.length ? cs[cs.length - 1].body : '';
+    }
+    const open = gh(`repos/${R}/issues?state=open&per_page=100`);
+    const all = [...iss, ...open.filter(o => !iss.some(i => i.number === o.number))];
+    const entries = learningHistory(closed, all, since).filter(e => !lessons || e.kind !== 'win' || e.partial.length);
+    const url = e => `https://github.com/${R}/${e.kind === 'win' || e.kind === 'loss' ? 'pull' : 'issues'}/${e.number}`;
+    if (argv.includes('--json')) console.log(JSON.stringify(lessons ? { learnings: entries.map(e => ({ ...e, url: url(e) })) } : { merged_pull_requests: rows, direct_commits_to_main: direct, learnings: entries.map(e => ({ ...e, url: url(e) })) }, null, 1));
     else {
-      rows.forEach(r => console.log(`${r.merged_at.slice(0, 16)}  #${r.number}  ${r.sha}  ${r.title}`));
-      if (direct.length) console.log('\nDirect commits to main (no pull request):');
-      direct.forEach(d => console.log(`${d.date.slice(0, 16)}  ${d.sha}  ${d.title}`));
+      if (!lessons) {
+        rows.forEach(r => console.log(`${r.merged_at.slice(0, 16)}  #${r.number}  ${r.sha}  ${r.title}`));
+        if (direct.length) console.log('\nDirect commits to main (no pull request):');
+        direct.forEach(d => console.log(`${d.date.slice(0, 16)}  ${d.sha}  ${d.title}`));
+        console.log('\nWins, losses and lessons (closed-unmerged PRs, lesson/reversal Issues, decisions, partial fixes):');
+      }
+      entries.filter(e => !lessons ? e.kind !== 'win' || e.partial.length || e.note : true).forEach(e => {
+        console.log(`${e.date.slice(0, 10)}  ${e.kind.toUpperCase()}${e.reversal ? ' (reversal)' : ''}  #${e.number}  ${e.title}\n    ${url(e)}`);
+        if (e.note) console.log(`    ${e.note}`);
+        if (e.unexplained) console.log('    (no rationale recorded: add one to the PR or its Issue)');
+        if (e.partial.length) console.log(`    partial: still open ${e.partial.map(n => '#' + n).join(', ')}`);
+      });
     }
     return 0;
   }
@@ -155,6 +238,7 @@ function main(argv) {
   if (cmd === 'check') {
     let bad = 0;
     for (const i of issues.filter(x => !x.pull_request)) for (const p of lintIssue({ ...i, trackerNumber: 31 })) { bad++; console.log(`#${i.number}: ${p}`); }
+    for (const i of gh(`repos/${R}/issues?state=all&labels=lesson&per_page=100`).concat(gh(`repos/${R}/issues?state=all&labels=reversal&per_page=100`))) for (const p of lessonProblems(i)) { bad++; console.log(`#${i.number}: ${p}`); }
     console.log(bad ? `${bad} problem(s)` : `ok: ${issues.filter(x => !x.pull_request).length} open Issues pass the integrity check`);
     return bad ? 1 : 0;
   }
@@ -169,5 +253,5 @@ function main(argv) {
   return 0;
 }
 
-module.exports = { groupQueue, mergedSince, directCommits, lintIssue, refProblems, collectRefs, KINDS };
+module.exports = { groupQueue, mergedSince, directCommits, learningHistory, outcomeNote, partialRefs, lessonProblems, lintIssue, refProblems, collectRefs, KINDS };
 if (require.main === module) process.exit(main(process.argv.slice(2)));

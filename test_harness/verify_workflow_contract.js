@@ -24,7 +24,7 @@
  */
 'use strict';
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const { groupQueue, mergedSince, directCommits, lintIssue, refProblems, collectRefs } = require('./tools/work_queue.js');
+const { groupQueue, mergedSince, directCommits, lintIssue, refProblems, collectRefs, learningHistory, outcomeNote, partialRefs, lessonProblems } = require('./tools/work_queue.js');
 const ROOT = process.env.BTNYC_ROOT ? path.resolve(process.env.BTNYC_ROOT) : path.resolve(__dirname, '..');
 let passed = 0, failed = 0;
 const check = (label, ok, detail) => { if (ok) { passed++; console.log('  ✓ ' + label); } else { failed++; console.log('  ✗ ' + label + (detail ? ' -- ' + detail : '')); } };
@@ -138,6 +138,9 @@ check('the decision form requires a "Default in force" field and applies the ext
 check('planted: a form whose default is optional is reported', !requiresDefault(decisionForm.replace(blockOf(decisionForm, 'default'), blockOf(decisionForm, 'default').replace('required: true', 'required: false'))));
 const pr = read('.github/pull_request_template.md');
 check('the PR template states the Fixes/Refs rule', /Fixes #n/.test(pr) && /Refs #n/.test(pr));
+check('the PR template invites a short outcome/learning note, including for a PR closed unmerged', /Outcome \/ learning/.test(pr) && /unmerged/.test(pr));
+check('a lesson form exists, carries the lesson label and asks for the learning and its evidence', (f => /labels:\s*\[lesson\]/.test(f) && /id:\s*learned/.test(f) && /id:\s*evidence/.test(f))(read('.github/ISSUE_TEMPLATE/lesson.yml')));
+check('CLAUDE.md points a new session at the lessons view', /--lessons/.test(read('CLAUDE.md')) && /Outcome \/ learning/.test(read('CLAUDE.md')));
 check('the work-item form asks for observed state, outcome and done-when', ['observed', 'outcome', 'done'].every(k => new RegExp('id:\\s*' + k).test(read('.github/ISSUE_TEMPLATE/work-item.yml'))));
 
 // ---- 5. the views ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -157,6 +160,49 @@ check('history also lists commits pushed to main with no pull request, oldest fi
 check('planted: a commit that belongs to a pull request is not reported as direct, and an old one is out of the window', !directCommits(cm, '2026-11-01').some(d => d.title === 'inside a PR' || d.title === 'too old, direct'));
 check('planted: a bad date is an error for the direct-commit view too', (() => { try { directCommits(cm, 'soon'); return false; } catch (e) { return true; } })());
 check('planted: a bad date is an error, not an empty history', (() => { try { mergedSince(pulls, 'soon'); return false; } catch (e) { return true; } })());
+
+// ---- 5b. wins AND lessons: a merged-PR changelog is not an engineering history ---------------------------------------------------------------------------------
+console.log('\n5b. The history keeps losses and lessons, not only merges (planted (a)-(e) + mutations)');
+const lab = (...n) => n.map(name => ({ name }));
+const LP = [
+  { number: 60, state: 'closed', title: 'a. merged win', merged_at: '2026-11-12T00:00:00Z', closed_at: '2026-11-12T00:00:00Z', body: 'What and why: x.\n\n**Outcome / learning**\nBefore: 26 exact quotes below the bar. After: 0 (verify_price_precision PIN 26 -> 0, run 123456).\n\n**Verification**\nrun' },
+  { number: 61, state: 'closed', title: 'b. failed experiment, rationale in the PR', merged_at: null, closed_at: '2026-11-13T00:00:00Z', body: 'Try the range display.\n\n**Outcome / learning**\nRejected: a range fails R-PRICE-PRECISION for hourly services because the upper bound is itself an unevidenced exact figure (see #62).' },
+  { number: 63, state: 'closed', title: 'b2. closed with the reason only in the closing comment', merged_at: null, closed_at: '2026-11-14T00:00:00Z', body: 'Try y.', closing_note: 'Closing: the golden master moved on every price; reverted approach, see #64.' },
+  { number: 65, state: 'closed', title: 'b3. closed with no rationale anywhere', merged_at: null, closed_at: '2026-11-15T00:00:00Z', body: 'Refs #\n\n**What and why**\n\n' },
+  { number: 66, state: 'closed', title: 'e. partial fix', merged_at: '2026-11-16T00:00:00Z', closed_at: '2026-11-16T00:00:00Z', body: 'What and why.\n\nRefs #50, Refs #52, Refs #51 (first half), Fixes #51 (second half)' },
+  { number: 67, state: 'closed', title: 'old loss', merged_at: null, closed_at: '2026-10-01T00:00:00Z', body: '**Outcome / learning**\nRejected long ago for good reason, kept out of this window.' }];
+const LI = [
+  { number: 50, state: 'open', title: 'outstanding half', labels: lab('architecture'), created_at: '2026-10-01T00:00:00Z' },
+  { number: 51, state: 'open', title: 'finished by the same PR (not yet auto-closed)', labels: [], created_at: '2026-10-01T00:00:00Z' },
+  { number: 52, state: 'closed', title: 'already closed', labels: [], created_at: '2026-10-01T00:00:00Z', closed_at: '2026-11-02T00:00:00Z' },
+  { number: 70, state: 'closed', title: 'c. decision reversed after a counterexample', labels: lab('reversal'), created_at: '2026-11-17T00:00:00Z', closed_at: '2026-11-17T00:00:00Z', body: 'We ruled the cap was $40 (#34). The counterexample: a 3-room job quotes $38 below its own parts cost (run https://github.com/o/r/actions/runs/9). Reversed: the cap is per-service. Learned: caps are checked against the cheapest bundle, not the average.' },
+  { number: 71, state: 'closed', title: 'd. flaky ui test, unexplained', labels: [], created_at: '2026-11-18T00:00:00Z', closed_at: '2026-11-18T00:00:00Z', body: 'failed once, passed on rerun' },
+  { number: 72, state: 'closed', title: 'd2. flaky test root-caused: shared timer', labels: lab('lesson'), created_at: '2026-11-19T00:00:00Z', closed_at: '2026-11-19T00:00:00Z', body: 'Observed: verify_x failed 1 in 6 runs. Root cause: two cases share one fake timer so ordering decides (#60). Fixed by giving each case its own clock; limitation: the real page timer is untested.' },
+  { number: 73, state: 'closed', title: 'a recorded decision', labels: lab('external-decision'), created_at: '2026-11-03T00:00:00Z', closed_at: '2026-11-20T00:00:00Z', body: 'Ruled: From $X.' },
+  { number: 74, state: 'open', title: 'a still-open decision', labels: lab('external-decision'), created_at: '2026-11-03T00:00:00Z', body: 'waiting' }];
+const LH = learningHistory(LP, LI, '2026-11-01'), by = n => LH.find(e => e.number === n);
+check('(a) a merged success is a win and carries its measured outcome', by(60) && by(60).kind === 'win' && /PIN 26 -> 0/.test(by(60).note));
+check('(b) a closed-unmerged failed experiment is a loss with its rejection rationale', by(61) && by(61).kind === 'loss' && /fails R-PRICE-PRECISION/.test(by(61).note) && !by(61).unexplained);
+check('(b) ... and the reason may live in the closing comment', by(63) && by(63).kind === 'loss' && /golden master moved/.test(by(63).note) && !by(63).unexplained);
+check('(b) ... a loss nobody wrote down is still listed, flagged as unexplained, never dropped', by(65) && by(65).kind === 'loss' && by(65).unexplained === true);
+check('(c) a decision reversed by a counterexample is a lesson marked as a reversal, with its text', by(70) && by(70).kind === 'lesson' && by(70).reversal === true && /counterexample/.test(by(70).note));
+check('(d) an unexplained flaky-CI Issue is not a lesson; the root-caused one is', !by(71) && by(72) && by(72).kind === 'lesson' && /Root cause/.test(by(72).note));
+check('(e) a partial fix lists the Issue it only Refs and left open, not one it fixed or one already closed', JSON.stringify(by(66).partial) === '[50]');
+check('a closed decision is recorded; an open one is the work queue\'s, not the history\'s', by(73) && by(73).kind === 'decision' && !by(74));
+check('planted: nothing before the window appears, and the order is oldest first', !by(67) && LH.every((e, i) => i === 0 || Date.parse(LH[i - 1].date) <= Date.parse(e.date)));
+check('planted: a bad date is an error, not an empty learning history', (() => { try { learningHistory(LP, LI, 'soon'); return false; } catch (e) { return true; } })());
+check('the merged-only view cannot see (b)/(c): that is the gap the learnings view closes', !mergedSince(LP, '2026-11-01').some(p => [61, 63, 65].includes(p.number)));
+check('outcomeNote: a placeholder or empty section is no note; partialRefs reads Refs but not Fixes', outcomeNote('**Outcome / learning**\nn/a\n') === '' && outcomeNote('nothing') === '' && JSON.stringify(partialRefs('Refs #5 and Fixes #6 and refs #7')) === '[5,7]');
+const lp = (o) => lessonProblems({ labels: lab('lesson'), ...o });
+check('a lesson Issue must say what was learned and link its evidence; unlabelled or PR objects are not judged', lp({ body: 'too short #1' }).length === 1 && lp({ body: 'x'.repeat(100) }).length === 1 && lp({ body: 'Observed a thing and its root cause and what is true now, in more than eighty characters of prose. See #12' }).length === 0 && lessonProblems({ labels: [], body: '' }).length === 0);
+// MUTATION: delete each behaviour from the source and prove the planted fixtures turn red (so the checks above cannot pass vacuously).
+const Module = require('module'), wqPath = path.join(__dirname, 'tools', 'work_queue.js'), wqSrc = fs.readFileSync(wqPath, 'utf8');
+const mutant = (from, to) => { if (!wqSrc.includes(from)) return null; const m = new Module(wqPath, null); m.filename = wqPath; m.paths = Module._nodeModulePaths(path.dirname(wqPath)); m._compile(wqSrc.replace(from, to), wqPath); return m.exports; };
+const survives = (mut, pred) => { if (!mut) return true; const r = mut.learningHistory(LP, LI, '2026-11-01'); return pred(r); };
+check('mutation: dropping closed-unmerged PRs from the view turns (b) red', !survives(mutant("else if (p.state === 'closed') {", 'else if (false) {'), r => r.some(e => e.number === 61) && r.some(e => e.number === 65)));
+check('mutation: forgetting the reversal label turns (c) red', !survives(mutant("['lesson', 'reversal']", "['lesson']"), r => r.some(e => e.number === 70)));
+check('mutation: listing every Issue instead of only lesson/decision ones turns (d) red', !survives(mutant('if (!lesson && !decision) continue;', ''), r => !r.some(e => e.number === 71)));
+check('mutation: treating Fixes like Refs turns (e) red', !survives(mutant("for (const m of t.matchAll(/(?:fixes|closes|resolves)\\s+#(\\d+)/gi)) out.delete(Number(m[1]));", ''), r => JSON.stringify((r.find(e => e.number === 66) || {}).partial) === '[50]'));
 
 // ---- 6. filing references (the ratchets' "ticketed" rule) ---------------------------------------------------------------------------------------------------------
 console.log('\n6. A ratchet\'s filing reference is a frozen-ledger entry or an Issue');
