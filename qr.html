@@ -1175,7 +1175,21 @@
             if (q.isDiag) return { display: 'From ' + amount, sub: 'Final price confirmed on-site' };
             if (q.isProject) return { display: 'From ' + amount, sub: 'Estimate — final price may vary with scope' };
             if (q.timePriced) return { display: q.meetsConfidenceBar ? amount : 'From ' + amount, sub: q.hideMaterials ? 'Fixed price' : (materialsSeparate ? 'Materials estimated separately' : 'Materials included') };
+            // Issue 101 (operator ruling): a catalog service the time model does not price (an hourly or assembly estimate on the flat-rate card) may not state an exact "$X" below the confidence bar
+            // (R-PRICE-PRECISION). It states "From $X": the real lowest price that service can quote for these answers. That the amount shown IS that lowest price, at every answer the customer can give, is measured
+            // by verify_price_precision.js; nothing here computes a price. A quote with no service (the dynamic fallbacks) keeps the statement it always had.
+            if (svc && q.meetsConfidenceBar === false) return { display: 'From ' + amount, sub: q.hideMaterials ? 'Fixed price' : 'Materials estimated separately' };
             return { display: amount, sub: q.hideMaterials ? 'Fixed price' : 'Materials estimated separately' };
+        }
+
+        // resolveCardPriceStatement -- LOGIC. The price statement on the curated card, from the route alone: the one definition above (resolvePriceStatement) for a flat quote the time model priced (T182) and, since Issue 101, for any
+        // catalog service below the confidence bar, so the card and the quote panel never disagree about "$X" and "From $X". null where the card keeps its plain "$X" (a quote with no service, or one at the bar).
+        /** @param {any} route */
+        function resolveCardPriceStatement(route) {
+            const q = route && route.quote;
+            if (!q) return null;
+            const svc = route.entityType === 'service' ? route.entity : null;
+            return (q.timePriced || (svc && q.meetsConfidenceBar === false)) ? resolvePriceStatement(Object.assign({}, q, { laborCalc: q.laborEstimate }), svc) : null;
         }
 
         // buildQuotePanelModel -- LOGIC. Everything the quote panel needs, decided from (session state, SSOT) and returned as a plain
@@ -7847,7 +7861,7 @@
                  </div>`;
             } else if (q && !awaitingTriage) {
                 // T182: a flat quote the time model priced states its price the way the quote panel does (resolvePriceStatement, the one definition): "From $X" until confident, with the materials line.
-                const _stmt = q.timePriced ? resolvePriceStatement(Object.assign({}, q, { laborCalc: q.laborEstimate }), route.entityType === 'service' ? route.entity : null) : null;
+                const _stmt = resolveCardPriceStatement(route);
                 html += `<div class="summary-estimate" style="display:flex; justify-content:space-between; margin-top:16px; font-weight:bold;">
                     <span>Estimated labor:</span>
                     <span class="price-value">${_stmt ? escapeHtml(_stmt.display) : '$' + q.laborEstimate}</span>
