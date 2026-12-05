@@ -102,7 +102,7 @@ const isBot = p => !!p.user && (p.user.type === 'Bot' || /\[bot\]$/.test(p.user.
 // than a lost lesson. `--all` lists the hidden ones too, and the default view says how many it hid.
 const SUPERSEDED = /\b(superseded|supersedes|replaced by|obsoleted by)\b/i;
 const NEGATIVE = /\b(fail\w*|broke\w*|break\w*|regress\w*|vulnerab\w*|security|incident|revert\w*|reject\w*|wrong|mismatch\w*|conflict\w*|outage|rollback|cve-\d+|exploit\w*|abandon\w*|did not work|doesn't work|can't|cannot|unsafe)\b/i;
-const botOwnText = body => String(body || '').replace(/<details>[\s\S]*?<\/details>/gi, ' ').split(/Dependabot will resolve any conflicts|Dependabot commands and options|You can trigger Dependabot actions/i)[0];
+const botOwnText = body => String(body || '').replace(/<details>[\s\S]*?<\/details>/gi, ' ').replace(/https?:\/\/[^\s)>"']+/g, ' ').split(/Dependabot will resolve any conflicts|Dependabot commands and options|You can trigger Dependabot actions/i)[0];
 function isHousekeeping(p) {
   if (!isBot(p)) return false;
   if (names(p).some(l => LESSON_LABELS.includes(l) || /security/i.test(l))) return false;
