@@ -95,6 +95,22 @@ function directCommits(commits, since) {
 // CLI fetches the objects, verify_workflow_contract.js plants (a)-(e) against it.
 const LESSON_LABELS = ['lesson', 'reversal'];
 const names = x => (x.labels || []).map(l => (typeof l === 'string' ? l : l.name));
+const isBot = p => !!p.user && (p.user.type === 'Bot' || /\[bot\]$/.test(p.user.login || ''));
+// History must keep material losses whoever wrote the PR. A closed-unmerged PR is hidden from the lessons view ONLY when every one of these holds: a bot wrote it, something says
+// affirmatively that it was superseded or replaced, and there is no sign of a lesson (no Outcome / learning, no lesson/reversal/security label) and no negative evidence in its title,
+// its comments or the part of its body the project (not the bot's release-notes boilerplate) wrote. Anything else stays listed, if need be as `unexplained`: a noisy item is better
+// than a lost lesson. `--all` lists the hidden ones too, and the default view says how many it hid.
+const SUPERSEDED = /\b(superseded|supersedes|replaced by|obsoleted by)\b/i;
+const NEGATIVE = /\b(fail\w*|broke\w*|break\w*|regress\w*|vulnerab\w*|security|incident|revert\w*|reject\w*|wrong|mismatch\w*|conflict\w*|outage|rollback|cve-\d+|exploit\w*|abandon\w*|did not work|doesn't work|can't|cannot|unsafe)\b/i;
+const botOwnText = body => String(body || '').replace(/<details>[\s\S]*?<\/details>/gi, ' ').replace(/https?:\/\/[^\s)>"']+/g, ' ').split(/Dependabot will resolve any conflicts|Dependabot commands and options|You can trigger Dependabot actions/i)[0];
+function isHousekeeping(p) {
+  if (!isBot(p)) return false;
+  if (names(p).some(l => LESSON_LABELS.includes(l) || /security/i.test(l))) return false;
+  if (outcomeNote(p.body)) return false;
+  const said = [p.closing_note, p.all_comments, p.body].map(x => String(x || '')).join('\n');
+  if (!SUPERSEDED.test(said)) return false;
+  return !NEGATIVE.test([p.title, p.closing_note, p.all_comments, botOwnText(p.body)].map(x => String(x || '')).join('\n'));
+}
 const squash = (s, n = 280) => { const t = String(s || '').replace(/<!--[\s\S]*?-->/g, ' ').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
 // The text under an "Outcome / learning" (or "Outcome"/"Learning") heading or bold lead-in, up to the next heading; '' when there is none or it is a placeholder.
 function outcomeNote(body) {
@@ -113,7 +129,7 @@ function partialRefs(body) {
 // Returns entries { date, kind: win|loss|lesson|decision, number, title, note, partial, unexplained }, oldest first. A closed-unmerged PR is ALWAYS listed (a loss
 // that is not written down shows as `unexplained`, it is never dropped); a merged PR is a win and lists the Issues it only `Refs`; an Issue labelled lesson/reversal
 // is a lesson in any state; a closed external-decision Issue is a recorded decision. An unlabelled flaky-CI Issue is none of these: only a diagnosed one is a lesson.
-function learningHistory(pulls, issues, since) {
+function learningHistory(pulls, issues, since, opts = {}) {
   const t = Date.parse(since);
   if (Number.isNaN(t)) throw new Error('bad --since date: ' + since);
   const open = new Set((issues || []).filter(i => !i.pull_request && i.state === 'open').map(i => i.number));
@@ -122,9 +138,9 @@ function learningHistory(pulls, issues, since) {
     const merged = !!p.merged_at, when = merged ? p.merged_at : p.closed_at;
     if (!when || Date.parse(when) < t) continue;
     if (merged) out.push({ date: when, kind: 'win', number: p.number, title: p.title, note: outcomeNote(p.body), partial: partialRefs(p.body).filter(n => open.has(n)), unexplained: false });
-    else if (p.state === 'closed') {
+    else if (p.state === 'closed' && (opts.all || !isHousekeeping(p))) {
       const note = outcomeNote(p.body) || squash(p.closing_note || '', 280);
-      out.push({ date: when, kind: 'loss', number: p.number, title: p.title, note, partial: [], unexplained: note.length < 12 });
+      out.push({ date: when, kind: 'loss', number: p.number, title: p.title, note, partial: [], unexplained: note.length < 12, ...(isHousekeeping(p) ? { housekeeping: true } : {}) });
     }
   }
   for (const i of issues || []) {
@@ -202,11 +218,12 @@ function main(argv) {
     // wins AND lessons: closed-unmerged PRs (with their closing comment), lesson/reversal Issues, closed decisions, and the Issues a merged PR only `Refs`
     const iss = gh(`repos/${R}/issues?state=all&since=${encodeURIComponent(new Date(since).toISOString())}&per_page=100`);
     for (const p of closed) if (!p.merged_at && p.closed_at && Date.parse(p.closed_at) >= Date.parse(since)) {
-      const cs = gh(`repos/${R}/issues/${p.number}/comments?per_page=100`); p.closing_note = cs.length ? cs[cs.length - 1].body : '';
+      const cs = gh(`repos/${R}/issues/${p.number}/comments?per_page=100`); p.closing_note = cs.length ? cs[cs.length - 1].body : ''; p.all_comments = cs.map(c => c.body).join('\n').slice(0, 6000);
     }
     const open = gh(`repos/${R}/issues?state=open&per_page=100`);
     const all = [...iss, ...open.filter(o => !iss.some(i => i.number === o.number))];
-    const entries = learningHistory(closed, all, since).filter(e => !lessons || e.kind !== 'win' || e.partial.length);
+    const full = learningHistory(closed, all, since, { all: true }).filter(e => !lessons || e.kind !== 'win' || e.partial.length);
+    const hidden = full.filter(e => e.housekeeping), entries = argv.includes('--all') ? full : full.filter(e => !e.housekeeping);
     const url = e => `https://github.com/${R}/${e.kind === 'win' || e.kind === 'loss' ? 'pull' : 'issues'}/${e.number}`;
     if (argv.includes('--json')) console.log(JSON.stringify(lessons ? { learnings: entries.map(e => ({ ...e, url: url(e) })) } : { merged_pull_requests: rows, direct_commits_to_main: direct, learnings: entries.map(e => ({ ...e, url: url(e) })) }, null, 1));
     else {
@@ -214,7 +231,7 @@ function main(argv) {
         rows.forEach(r => console.log(`${r.merged_at.slice(0, 16)}  #${r.number}  ${r.sha}  ${r.title}`));
         if (direct.length) console.log('\nDirect commits to main (no pull request):');
         direct.forEach(d => console.log(`${d.date.slice(0, 16)}  ${d.sha}  ${d.title}`));
-        console.log('\nWins, losses and lessons (closed-unmerged PRs, lesson/reversal Issues, decisions, partial fixes):');
+        console.log('\nWins, losses and lessons (closed-unmerged PRs, lesson/reversal Issues, decisions, partial fixes; dates are UTC):');
       }
       entries.filter(e => !lessons ? e.kind !== 'win' || e.partial.length || e.note : true).forEach(e => {
         console.log(`${e.date.slice(0, 10)}  ${e.kind.toUpperCase()}${e.reversal ? ' (reversal)' : ''}  #${e.number}  ${e.title}\n    ${url(e)}`);
@@ -222,6 +239,7 @@ function main(argv) {
         if (e.unexplained) console.log('    (no rationale recorded: add one to the PR or its Issue)');
         if (e.partial.length) console.log(`    partial: still open ${e.partial.map(n => '#' + n).join(', ')}`);
       });
+      if (hidden.length && !argv.includes('--all')) console.log(`\n(${hidden.length} superseded bot PR(s) with no lesson or negative evidence not shown: ${hidden.map(e => '#' + e.number).join(', ')}; add --all to list them)`);
     }
     return 0;
   }
@@ -253,5 +271,5 @@ function main(argv) {
   return 0;
 }
 
-module.exports = { groupQueue, mergedSince, directCommits, learningHistory, outcomeNote, partialRefs, lessonProblems, lintIssue, refProblems, collectRefs, KINDS };
+module.exports = { groupQueue, mergedSince, directCommits, learningHistory, isHousekeeping, outcomeNote, partialRefs, lessonProblems, lintIssue, refProblems, collectRefs, KINDS };
 if (require.main === module) process.exit(main(process.argv.slice(2)));

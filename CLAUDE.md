@@ -9,7 +9,7 @@ Work lives in **GitHub Issues**; what changed and why lives in **pull requests, 
 4. The Issue you were pointed at, and the PRs/commits it links. Read an Issue's "Evidence" links before acting on its claims: `A`/`L` evidence means named code exists / the old ledger said so, not that behaviour was re-measured.
 
 ## Frozen history (evidence, not instructions)
-`PENDING_DECISIONS.md`, `TIMELINE.md`, `HANDOFF_CURRENT_STATE.md` and `NEXT_SESSION_BRIEF.md` are frozen and labelled so. Do not author to them and do not treat them as a task list. Read one only when an Issue or the Charter points at it. Ledger entry numbers are written `LEGACY-LEDGER-n` (never a bare `#n`, which GitHub links to an unrelated Issue/PR); a ratchet cites a new filing as `issue:n`.
+`PENDING_DECISIONS.md`, `TIMELINE.md`, `HANDOFF_CURRENT_STATE.md` and `NEXT_SESSION_BRIEF.md` are frozen and labelled so. Do not author to them and do not treat them as a task list. Read one only when an Issue or the Charter points at it. What was learned **before the cutover (2026-12-05)** exists only there and in the Charter's Battles Won reference (Part XI): search them for the topic, do not read them whole; the derived `--lessons` view covers the cutover onward. Ledger entry numbers are written `LEGACY-LEDGER-n` (never a bare `#n`, which GitHub links to an unrelated Issue/PR); a ratchet cites a new filing as `issue:n`.
 
 ## Working rules
 - One bounded customer-facing slice per PR. State the before/after behaviour and a counterexample that fails without the fix. Smallest correction in the owning layer.
