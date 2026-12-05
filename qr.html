@@ -3742,12 +3742,14 @@
         //   'answer'  no mapped verb is asked for: the work is said not to be offered and nothing is priced or put in its place.
         //   'notice'  a mapped verb is asked for too (hang, mount, patch...): that work is quoted and the unoffered work is said not included. A service the offering names in `partial_coverage` states its
         //             own limit (the patch service's paint touch-up covers the repaired spot only), so a coverage of part of the work is never read as coverage of all of it.
+        //   An offering that authors `blocks_quote: true` says the unoffered work is a PREREQUISITE of the rest (new supply or drain lines under a sink swap), not a separable extra: the request is answered, not priced,
+        //   even when a mapped verb is asked ("install a sink where there is no plumbing"; Issue 100, independent QA on PR 119). It is the author's statement on the verb; nothing here names a verb.
         // Authoring a service type for the verb (a mapped action) lifts the decline in the NLP; there is no second list here to keep in step (R-INVARIANT-SOURCE, P-SYSTEM-CLASSIFY-ONE).
         /** @param {any} context @param {any} db @param {any} [route] */
         function orch_unsupported_trade(context, db, route) {
             const n = context && context.statedNotOffered;
             if (!n) return null;
-            const out = { id: String(n.verb || ''), title: n.title, message: n.message, notice: n.notice, mode: n.withMappedVerb ? 'notice' : 'answer' };
+            const out = { id: String(n.verb || ''), title: n.title, message: n.message, notice: n.notice, mode: (n.withMappedVerb && n.blocks_quote !== true) ? 'notice' : 'answer' };
             if (out.mode === 'notice') {
                 const id = route && route.entity && route.entity.charter_id;
                 const cov = (n.partial_coverage || []).find(c => id && c.service_id === id);
