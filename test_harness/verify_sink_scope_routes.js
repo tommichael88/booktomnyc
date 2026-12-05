@@ -28,7 +28,9 @@ check('"install a sink" is the general plumbing install intake (the reference pr
 const SWAP = ['replace the sink', 'replace my kitchen sink', 'replace a sink', 'replace the bathroom sink', 'swap the bathroom sink', 'swap out the sink', 'replacing the sink', 'replace kitchen sink'];
 for (const t of SWAP) { const r = run(E, t); check(`"${t}" takes the general plumbing install intake at the same price as "install a sink", and is not declined`, r.entityType === 'dynamic' && r.quote.laborEstimate === INSTALL.quote.laborEstimate && !r.unsupportedTrade, r.entityType + ' $' + (r.quote && r.quote.laborEstimate) + ' ' + JSON.stringify(r.unsupportedTrade && r.unsupportedTrade.id)); }
 const KEEP = { 'replace sink trap': 'p_trap_cleaning', 'replace the sink trap': 'p_trap_cleaning', 'replace the sink faucet': 'faucet_repair_drip', 'replace the toilet': 'toilet_flapper_or_fill_valve_replacement', 'replace the shower head': 'shower_head_replacement', 'sink trap is leaking': 'p_trap_cleaning', 'my sink trap is clogged': 'slow_drain_clearing' };
-for (const t in KEEP) check(`"${t}" keeps its route (${KEEP[t]})`, where(E, t) === KEEP[t], where(E, t));
+// These pin that THIS change did not move them (blast radius). They are NOT claimed correct: P-Trap Cleaning is not a trap replacement and a flapper/fill-valve service is not a toilet replacement
+// (independent QA on PR 119); whether those requests deserve a better route is a separate finding, not endorsed here.
+for (const t in KEEP) check(`"${t}" is unchanged by this change (${KEEP[t]}; pinned for blast radius only, not claimed to fulfil the request)`, where(E, t) === KEEP[t], where(E, t));
 check('"replace the lock" keeps its route (a dynamic quote, not declined)', where(E, 'replace the lock') === 'dynamic' && !run(E, 'replace the lock').unsupportedTrade);
 // new supply / drain infrastructure is declined
 const NO = ['run a new water line to the sink', 'run a new drain line for the sink', 'relocate the sink', 'move the sink to the other wall', 'repipe the kitchen', 'extend the plumbing to the garage', 'reroute the plumbing'];
