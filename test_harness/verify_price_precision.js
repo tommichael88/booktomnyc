@@ -124,6 +124,36 @@ console.log('\n2c. The curated card states the same price the panel does (resolv
   check('a service at the bar, or a quote with no service, keeps the plain card price (resolveCardPriceStatement is null there)', sb.resolveCardPriceStatement({ entityType: 'dynamic', entity: null, quote: { laborEstimate: 90, meetsConfidenceBar: false } }) === null && sb.resolveCardPriceStatement({ entityType: 'service', entity: { id: 'x' }, quote: { laborEstimate: 90, meetsConfidenceBar: true } }) === null);
 }
 
+console.log('\n2d. Is the opening "From $X" a price a customer can finish at? (independent QA on PR 118: the unanswered state is not itself a completed answer)');
+{
+  // For each affected service and quantity: the opening price (no answers) against the lowest price over FULLY answered states (every intake module answered). A floor no completed answer reaches is a
+  // lower bound, not the "real lowest applicable price" the ruling on Issue 101 names; nothing here repairs that, it is measured and pinned so it can neither grow nor be fixed unnoticed.
+  const mods2 = s => { const out = []; for (const st of s.intake_chain || []) { const k = st.module || st; const m = DB.intake_modules[k]; if (!m || !m.client_response) continue; out.push([k, ((st.params && st.params.client_response) || m.client_response).map(o => o.label || o)]); } return out; };
+  const KNOWN_FLOOR_BELOW_COMPLETED = ['furniture_repair_hourly', 'pax_wardrobe_assembly', 'washer_repair'];   // measured 2026-12-05: opening price < every fully answered price (Issue 101 follow-up decision)
+  const panel = (S, s, q, a) => S.buildQuotePanelModel({ qty: q, _svc: s, intent: { key: s.id, category: s.ui_taxonomy.category_id, label: 'x', qtyLabel: 'item' }, stype: 'Repair', answers: a, detTagIds: [], manTagIds: [], negatedTagIds: [], inherentTagIds: [] }, DB).q;
+  const measure = (S, openingShift) => {
+    const out = [];
+    for (const id of svcs) {
+      const s = DB.services.find(x => x.id === id), ms = mods2(s);
+      for (const q of QTYS) {
+        let parts = [{}]; for (const [k, labels] of ms) { const nx = []; for (const c of parts) for (const l of labels) nx.push(Object.assign({}, c, { [k]: l })); parts = nx; }
+        const completed = ms.length ? Math.min(...parts.map(a => panel(S, s, q, a).laborCalc)) : panel(S, s, q, {}).laborCalc;
+        out.push({ id, q, opening: panel(S, s, q, {}).laborCalc + (openingShift || 0), completed, hideMaterials: !!panel(S, s, q, {}).hideMaterials });
+      }
+    }
+    return out;
+  };
+  const flag = ms => [...new Set(ms.filter(r => r.opening < r.completed).map(r => r.id))].sort();
+  const m0 = measure(sb, 0);
+  check('every one of the ' + svcs.length + ' services was measured at both quantities (' + m0.length + ' points)', m0.length === svcs.length * QTYS.length);
+  check('the opening price is reachable by a completed answer for ' + (svcs.length - flag(m0).length) + ' of ' + svcs.length + ' services (opening = lowest completed price)', m0.filter(r => !KNOWN_FLOOR_BELOW_COMPLETED.includes(r.id)).every(r => r.opening === r.completed), m0.filter(r => !KNOWN_FLOOR_BELOW_COMPLETED.includes(r.id) && r.opening !== r.completed).map(r => r.id + ' x' + r.q + ' ' + r.opening + ' vs ' + r.completed).join(', '));
+  check('KNOWN GAP (pinned, Issue 101 follow-up): exactly ' + KNOWN_FLOOR_BELOW_COMPLETED.length + ' services open below every completed answer (' + flag(m0).join(', ') + '); a fourth, or one repaired, fails here', JSON.stringify(flag(m0)) === JSON.stringify(KNOWN_FLOOR_BELOW_COMPLETED), JSON.stringify(flag(m0)));
+  console.log('     (' + m0.filter(r => KNOWN_FLOOR_BELOW_COMPLETED.includes(r.id)).map(r => r.id + ' x' + r.q + ': opens ' + r.opening + ', lowest completed ' + r.completed).join('; ') + ')');
+  const fake = measure(sb, -1);
+  check('planted fake floor (every opening price lowered by $1, a price no customer can finish at): the strengthened check flags all ' + svcs.length + ' services, so it can fail', flag(fake).length === svcs.length, flag(fake).length + ' flagged');
+  check('no service in this group states "Fixed price" under a below-bar "From $X" (the subline never contradicts the statement; measured at both quantities)', m0.every(r => !r.hideMaterials));
+}
+
 console.log('\n3. Non-vacuity: the detector counts exactly the violations it is given');
 {
   const syn = [
