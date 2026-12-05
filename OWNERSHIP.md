@@ -7,8 +7,8 @@
 | Paths | Default writing lane | Boundary |
 |---|---|---|
 | `qr.html`, `modules/**`, `api/**`, `ssot/**`, `schema/**`, authored and generated catalog artifacts | Claude / assigned application implementation | `qr.html` is mixed engine + UI; do **not** assume a separate UI owner can safely edit it concurrently. Changes to `btnyc.json` go through SSOT tooling, never direct edits. |
-| `CLAUDE.md` and Claude workflow implementation in PR #98 (`.github/ISSUE_TEMPLATE/**`, `.github/workflows/**`, `test_harness/tools/work_queue.js`, migration detectors) | Claude, during workflow consolidation | ChatGPT reviews in-place but does not edit Claude's branch. |
-| `test_harness/verify_builder_preseeded_context.js` and `test_harness/verify_quote_template_complete_fields.js` | ChatGPT on `qa/t199-browser-half-gaps` / PR #29 **until handoff/merge** | Claude does not modify these in parallel. After integration they return to ordinary assigned-test ownership. |
+| `CLAUDE.md` | Claude / assigned documentation implementer | Claude-specific setup and handoff. Other workflow files (`.github/**`, `test_harness/tools/work_queue.js`, detectors) belong to the current owning Issue/PR and its assigned writer, not indefinitely to the completed migration. |
+| Browser and regression test files, including the previously restored real-Chrome tests | Assigned test writer for the current Issue/PR | Once a QA PR is merged, no historical PR grants perpetual ownership. Coordinate on any live overlapping claim and test/manifest collision. |
 | `AGENTS.md`, `OWNERSHIP.md` | Shared governance; one claimed writer per PR | Initial proposal is ChatGPT-owned; Claude reviews for consistency with `CLAUDE.md` and Charter. |
 | Other `test_harness/**`, `MASTER_TEST_SUITE.json`, `FILE_MANIFEST.json`, sidecar hash | Integrator of the current PR; **shared collision zone** | Integrate sequentially, reconcile master and manifest, restamp and rerun gate after the final merge. No concurrent restamp. |
 | `PROJECT_CHARTER.html` | Operator-governed through Charter override process | Neither agent silently rewrites normative text. An approved amendment preserves its predecessor as the Charter requires. |
@@ -18,11 +18,11 @@
 
 ## Claim and handoff protocol
 
-1. **Claim before writing.** In the owning GitHub Issue, add a concise comment with `CLAIM: <agent/lane> | branch: <branch> | paths: <exact files/globs> | scope: <acceptance condition>`. Link the intended PR when available. Claims are operational locks, **not** entries in the frozen timeline.
+1. **Claim when a collision is possible.** For files under an active parallel writer, or the shared `test_harness/` manifest/test-membership collision zone, add a concise comment to the owning GitHub Issue with `CLAIM: <agent/lane> | branch: <branch> | paths: <exact files/globs> | scope: <acceptance condition>`. Link the intended PR when available. Do **not** require a lock comment for isolated routine work without any competing writer; its owning Issue/PR already records the work. Claims are operational locks, not a second backlog.
 2. **Collision check.** Before editing, inspect open PR changed-file lists and active claims for overlap. If the same file is claimed, either work read-only or agree on a handoff in that Issue. Do not rely on branch names alone.
 3. **Explicit handoff.** Record `HANDOFF: <paths> | from <lane> → <lane> | current head/PR | tests/known gaps`. The receiving lane confirms by taking the new claim. An agent does not quietly absorb another's in-progress files.
 4. **Integrate sequentially.** Rebase the later PR onto the new `main`, resolve shared manifests/test membership explicitly, run the regression and security checks required by that change, and post the result to its PR. `Fixes` closes an Issue only after all its acceptance criteria hold; otherwise use `Refs`.
-5. **Release the claim.** On merge, cancellation or transfer, mark `RELEASED` in the same Issue/PR discussion. Abandoned or stalled work is not silently reassigned; link the observed branch and state.
+5. **Release a formal claim when one exists.** On merge, cancellation or transfer, mark `RELEASED` in the same Issue/PR discussion. Abandoned or stalled work is not silently reassigned; link the observed branch and state.
 
 ## Branch convention
 
@@ -30,6 +30,6 @@ Use `workflow/<topic>` for Claude's workflow migration, `app/<topic>` for assign
 
 ## Two-front expansion
 
-**Do not start simultaneous engine vs. surface edits merely because the code has both concerns.** First finish the workflow cutover and identify truly disjoint file paths. `qr.html` currently includes presentation and orchestration: either extract a stable boundary in a reviewed PR, or serialize edits to that file. If ChatGPT implements a surface slice later, a *different* reviewer must verify it; authoring and independent QA on the same change are not the same role.
+**Do not start simultaneous engine vs. surface edits merely because the code has both concerns.** Identify truly disjoint file paths and active claims before allowing parallel writing. `qr.html` currently includes presentation and orchestration: either extract a stable boundary in a reviewed PR, or serialize edits to that file. If ChatGPT implements a surface slice later, a *different* reviewer must verify it; authoring and independent QA on the same change are not the same role.
 
 This coordination contract is reviewed when the work topology changes, not updated after every commit. GitHub Issues/PRs retain the current claims and evidence.
