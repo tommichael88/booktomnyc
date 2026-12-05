@@ -95,6 +95,8 @@ function directCommits(commits, since) {
 // CLI fetches the objects, verify_workflow_contract.js plants (a)-(e) against it.
 const LESSON_LABELS = ['lesson', 'reversal'];
 const names = x => (x.labels || []).map(l => (typeof l === 'string' ? l : l.name));
+// a dependency bot's pull request closed as superseded is housekeeping, not an engineering experiment: it is not a loss (a person's closed PR always is)
+const isBot = p => !!p.user && (p.user.type === 'Bot' || /\[bot\]$/.test(p.user.login || ''));
 const squash = (s, n = 280) => { const t = String(s || '').replace(/<!--[\s\S]*?-->/g, ' ').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '…' : t; };
 // The text under an "Outcome / learning" (or "Outcome"/"Learning") heading or bold lead-in, up to the next heading; '' when there is none or it is a placeholder.
 function outcomeNote(body) {
@@ -122,7 +124,7 @@ function learningHistory(pulls, issues, since) {
     const merged = !!p.merged_at, when = merged ? p.merged_at : p.closed_at;
     if (!when || Date.parse(when) < t) continue;
     if (merged) out.push({ date: when, kind: 'win', number: p.number, title: p.title, note: outcomeNote(p.body), partial: partialRefs(p.body).filter(n => open.has(n)), unexplained: false });
-    else if (p.state === 'closed') {
+    else if (p.state === 'closed' && !isBot(p)) {
       const note = outcomeNote(p.body) || squash(p.closing_note || '', 280);
       out.push({ date: when, kind: 'loss', number: p.number, title: p.title, note, partial: [], unexplained: note.length < 12 });
     }
@@ -214,7 +216,7 @@ function main(argv) {
         rows.forEach(r => console.log(`${r.merged_at.slice(0, 16)}  #${r.number}  ${r.sha}  ${r.title}`));
         if (direct.length) console.log('\nDirect commits to main (no pull request):');
         direct.forEach(d => console.log(`${d.date.slice(0, 16)}  ${d.sha}  ${d.title}`));
-        console.log('\nWins, losses and lessons (closed-unmerged PRs, lesson/reversal Issues, decisions, partial fixes):');
+        console.log('\nWins, losses and lessons (closed-unmerged PRs, lesson/reversal Issues, decisions, partial fixes; dates are UTC):');
       }
       entries.filter(e => !lessons ? e.kind !== 'win' || e.partial.length || e.note : true).forEach(e => {
         console.log(`${e.date.slice(0, 10)}  ${e.kind.toUpperCase()}${e.reversal ? ' (reversal)' : ''}  #${e.number}  ${e.title}\n    ${url(e)}`);

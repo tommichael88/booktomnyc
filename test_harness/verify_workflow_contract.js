@@ -170,6 +170,7 @@ const LP = [
   { number: 63, state: 'closed', title: 'b2. closed with the reason only in the closing comment', merged_at: null, closed_at: '2026-11-14T00:00:00Z', body: 'Try y.', closing_note: 'Closing: the golden master moved on every price; reverted approach, see #64.' },
   { number: 65, state: 'closed', title: 'b3. closed with no rationale anywhere', merged_at: null, closed_at: '2026-11-15T00:00:00Z', body: 'Refs #\n\n**What and why**\n\n' },
   { number: 66, state: 'closed', title: 'e. partial fix', merged_at: '2026-11-16T00:00:00Z', closed_at: '2026-11-16T00:00:00Z', body: 'What and why.\n\nRefs #50, Refs #52, Refs #51 (first half), Fixes #51 (second half)' },
+  { number: 68, state: 'closed', title: 'bot: dependency bump superseded', merged_at: null, closed_at: '2026-11-15T00:00:00Z', user: { login: 'dependabot[bot]', type: 'Bot' }, body: 'Bumps x from 4 to 7.', closing_note: 'Superseded by #109' },
   { number: 67, state: 'closed', title: 'old loss', merged_at: null, closed_at: '2026-10-01T00:00:00Z', body: '**Outcome / learning**\nRejected long ago for good reason, kept out of this window.' }];
 const LI = [
   { number: 50, state: 'open', title: 'outstanding half', labels: lab('architecture'), created_at: '2026-10-01T00:00:00Z' },
@@ -189,6 +190,7 @@ check('(c) a decision reversed by a counterexample is a lesson marked as a rever
 check('(d) an unexplained flaky-CI Issue is not a lesson; the root-caused one is', !by(71) && by(72) && by(72).kind === 'lesson' && /Root cause/.test(by(72).note));
 check('(e) a partial fix lists the Issue it only Refs and left open, not one it fixed or one already closed', JSON.stringify(by(66).partial) === '[50]');
 check('a closed decision is recorded; an open one is the work queue\'s, not the history\'s', by(73) && by(73).kind === 'decision' && !by(74));
+check('planted: a dependency bot\'s superseded PR is not a loss, while a person\'s closed PR with the same note still is', !by(68) && (b => b && b.kind === 'loss')(learningHistory([{ ...LP.find(p => p.number === 68), number: 69, user: { login: 'someone', type: 'User' } }], LI, '2026-11-01')[0]));
 check('planted: nothing before the window appears, and the order is oldest first', !by(67) && LH.every((e, i) => i === 0 || Date.parse(LH[i - 1].date) <= Date.parse(e.date)));
 check('planted: a bad date is an error, not an empty learning history', (() => { try { learningHistory(LP, LI, 'soon'); return false; } catch (e) { return true; } })());
 check('the merged-only view cannot see (b)/(c): that is the gap the learnings view closes', !mergedSince(LP, '2026-11-01').some(p => [61, 63, 65].includes(p.number)));
@@ -199,7 +201,8 @@ check('a lesson Issue must say what was learned and link its evidence; unlabelle
 const Module = require('module'), wqPath = path.join(__dirname, 'tools', 'work_queue.js'), wqSrc = fs.readFileSync(wqPath, 'utf8');
 const mutant = (from, to) => { if (!wqSrc.includes(from)) return null; const m = new Module(wqPath, null); m.filename = wqPath; m.paths = Module._nodeModulePaths(path.dirname(wqPath)); m._compile(wqSrc.replace(from, to), wqPath); return m.exports; };
 const survives = (mut, pred) => { if (!mut) return true; const r = mut.learningHistory(LP, LI, '2026-11-01'); return pred(r); };
-check('mutation: dropping closed-unmerged PRs from the view turns (b) red', !survives(mutant("else if (p.state === 'closed') {", 'else if (false) {'), r => r.some(e => e.number === 61) && r.some(e => e.number === 65)));
+check('mutation: dropping closed-unmerged PRs from the view turns (b) red', !survives(mutant("else if (p.state === 'closed' && !isBot(p)) {", 'else if (false) {'), r => r.some(e => e.number === 61) && r.some(e => e.number === 65)));
+check('mutation: treating a bot PR as a loss lists dependency noise', !survives(mutant("&& !isBot(p)) {", ') {'), r => !r.some(e => e.number === 68)));
 check('mutation: forgetting the reversal label turns (c) red', !survives(mutant("['lesson', 'reversal']", "['lesson']"), r => r.some(e => e.number === 70)));
 check('mutation: listing every Issue instead of only lesson/decision ones turns (d) red', !survives(mutant('if (!lesson && !decision) continue;', ''), r => !r.some(e => e.number === 71)));
 check('mutation: treating Fixes like Refs turns (e) red', !survives(mutant("for (const m of t.matchAll(/(?:fixes|closes|resolves)\\s+#(\\d+)/gi)) out.delete(Number(m[1]));", ''), r => JSON.stringify((r.find(e => e.number === 66) || {}).partial) === '[50]'));
