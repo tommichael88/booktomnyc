@@ -223,7 +223,8 @@ function prGate(pr, load, ctx) {
   const cited = [...body.matchAll(/^\s*Temporary Authorization:\s*#(\d+)\s*$/gim)].map(m => Number(m[1]));
   const P = [];
   if (!cited.length) {
-    if (/temporary authori[sz]ation|\bTA-\d{8}-\d{2}\b/i.test(body)) P.push('the PR mentions a Temporary Authorization but has no "Temporary Authorization: #<issue>" line: an undisclosed or unreferenced exception is not authorized');
+    // a concrete claim of a particular TA (its id, or "TA #n" / "Temporary Authorization #n") without the formal line. Prose ABOUT the mechanism is not a claim: a PR that implements or discusses TAs must not trip its own gate.
+    if (/\bTA-\d{8}-\d{2}\b|\bTA\s*#\d+|\btemporary authori[sz]ation\s*#\d+/i.test(body)) P.push('the PR names a particular Temporary Authorization but has no "Temporary Authorization: #<issue>" line: an undisclosed or unreferenced exception is not authorized');
     if ((pr.files || []).some(x => /(^|\/)PROJECT_CHARTER\.html$/.test(x)) && /\b(temporary|exception|deviat\w+|waive\w*)\b/i.test(body)) P.push('a Charter change cannot ride on a temporary exception: only a separately approved Amendment (G-GOVERN-OVERRIDE) changes it');
     return P;
   }
