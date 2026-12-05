@@ -65,7 +65,7 @@
 
     <!-- Stylesheets — both <style> blocks are now merged into this single qr.css -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/tabler-icons.min.css">
-    <link rel="stylesheet" href="https://tommichael88.github.io/booktomnyc/styles/qr.css">
+    <link rel="stylesheet" href="styles/qr.css">
 
     <!-- Web app manifest -->
     <link rel="manifest" href="manifest.json">
@@ -7687,9 +7687,10 @@
             // The job was moved here by one of the customer's own answers (route_to; resolved by executeWorkflow): say what we concluded, why, what they told us, and give the way back. The words are the SSOT's
             // (ui_config.route_notice); the reason is the catalog's own sentence. The renderer decides nothing -- it reads route.routedFrom.
             const _rn = view && view.routeNotice;
+            let _routeNoticeMarkup = ''; // presentation-only: show after questions, immediately before estimate
             if (route.routedFrom && _rn) {
                 const _svcName = entity.ui_taxonomy?.display_name || 'this service';
-                html += `<div class="route-notice" style="background:#f0f7ff; border:1px solid #bcd7f5; border-radius:8px; padding:10px 14px; margin-bottom:16px; font-size:0.92rem;">
+                _routeNoticeMarkup = `<div class="route-notice" style="background:#f0f7ff; border:1px solid #bcd7f5; border-radius:8px; padding:10px 14px; margin-bottom:16px; font-size:0.92rem;">
                     <div style="font-weight:600;">${escapeHtml(String(_rn.headline || '').replace('{service}', _svcName))}</div>
                     <div class="route-because" style="margin-top:4px;">${escapeHtml(route.routedFrom.because || '')}</div>
                     <div class="route-said" style="margin-top:4px; color:#555;">${escapeHtml(_rn.said || '')} ${escapeHtml(route.routedFrom.label || '')}</div>
@@ -7812,6 +7813,10 @@
                      </div>
                  </div>`;
             }
+
+            // Preserve the exact routed conclusion and Undo event; change only where it appears.
+            // Pre-answered questions continue to use the canonical route's same data and handlers.
+            if (_routeNoticeMarkup) html += _routeNoticeMarkup;
 
             const q = route.quote;
             // The client chose "Book an on-site diagnostic": the price they are being asked to accept is the
@@ -8210,7 +8215,7 @@
             }
 
             container.replaceChildren();
-            container.className = 'group-grid';
+            container.className = isSymptomFirst ? 'group-grid group-grid-symptoms' : 'group-grid';
 
             const ids = isComponentFirst ? ra.real_component_ids : ra.real_symptom_ids;
             const mapping = isComponentFirst ? ra.component_id_to_service_ids : ra.symptom_id_to_service_ids;
