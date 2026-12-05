@@ -4,9 +4,9 @@
  *
  * Before: "hook" named no object. "put a hook under the sink" went to Angle Stop Replacement ($60), "install a cabinet hook" to Cabinet Door Adjustment ($35), and "hang a hook on the wall" /
  *         "fix a hook that fell off" to the generic dynamic fallback ($159 / $183); "fish hook" also got the $183 fallback.
- * After:  a `hook` object routes every wall/cabinet hook phrase to the Generic Mounting Service at that service's own price (no price was chosen by the ruling); a `fish hook` object
+ * After:  a `wall hook` object routes every wall/cabinet hook phrase to the Generic Mounting Service at that service's own price (no price was chosen by the ruling); a `fish hook` object
  *         (no service) keeps fishing hooks out of mounting, so the customer sees the not-offered fallback.
- * Counterexamples (planted): without the `hook` object the install phrases do not reach mounting; without the `fish hook` object "fish hook" is mounting.
+ * Counterexamples (planted): without the `wall hook` object the install phrases do not reach mounting; without the `fish hook` object "fish hooks" is a mounting job.
  */
 'use strict';
 const fs = require('fs'), path = require('path'), vm = require('vm');
@@ -32,12 +32,17 @@ check('a hook is priced as the mounting service is, with no hook-specific price'
 for (const t of ['fish hook', 'fishing hook', 'fish hooks', 'remove a fish hook from my finger', 'I need a fishing hook removed']) {
     const r = run(E, t); check(`"${t}" is not offered (no service, not mounting)`, !r.entity && r.entityType === 'fallback', r.entity && r.entity.id || r.entityType);
 }
-const KEEP = { 'put a shelf under the sink': 'shelf_mounting_standard_buy_the_hour' };
+// "hook up" is a different job (connecting an appliance), and the full suite caught the first draft of this object sending "hook up a new outlet" to mounting: the object names a hook as a THING only.
+const KEEP = { 'put a shelf under the sink': 'shelf_mounting_standard_buy_the_hour', 'hook up my dishwasher': 'dishwasher_repair', 'hook up the washing machine': 'washer_repair', 'hook up a tv': 'flatscreen_mounting_standard',
+    'hook up a fridge water line': 'refrigerator_water_line_install' };
 for (const t in KEEP) check(`"${t}" keeps its route (${KEEP[t]})`, ent(E, t) === KEEP[t], ent(E, t));
-const noHook = load(DB => { DB.intent_mappings.objects = DB.intent_mappings.objects.filter(o => o.keyword !== 'hook' && o.keyword !== 'fish hook'); });
-check('planted original (no hook object): "hang a hook on the wall" is NOT the mounting job (this is the defect)', ent(noHook, 'hang a hook on the wall') !== MOUNT, ent(noHook, 'hang a hook on the wall'));
+const noHook = load(DB => { DB.intent_mappings.objects = DB.intent_mappings.objects.filter(o => o.keyword !== 'wall hook' && o.keyword !== 'fish hook'); });
+check('planted original (no wall hook object): "hang a hook on the wall" is NOT the mounting job (this is the defect)', ent(noHook, 'hang a hook on the wall') !== MOUNT, ent(noHook, 'hang a hook on the wall'));
 check('planted original: "install a cabinet hook" is NOT the mounting job', ent(noHook, 'install a cabinet hook') !== MOUNT, ent(noHook, 'install a cabinet hook'));
 const noGuard = load(DB => { DB.intent_mappings.objects = DB.intent_mappings.objects.filter(o => o.keyword !== 'fish hook'); });
-check('planted: hook without the fish-hook guard routes "fish hook" to mounting (why the guard exists)', ent(noGuard, 'fish hook') === MOUNT, ent(noGuard, 'fish hook'));
-check('planted: hook without the guard routes "fishing hook" to mounting too', ent(noGuard, 'fishing hook') === MOUNT, ent(noGuard, 'fishing hook'));
+check('planted: without the fish-hook guard "fish hooks" (the plural names a hook) routes to mounting (why the guard exists)', ent(noGuard, 'fish hooks') === MOUNT, ent(noGuard, 'fish hooks'));
+check('planted: without the guard "I need new fishing hooks" routes to mounting too', ent(noGuard, 'I need new fishing hooks') === MOUNT, ent(noGuard, 'I need new fishing hooks'));
+for (const t of ['hook up a new outlet', 'hook up the stove']) check(`"${t}" is not the mounting job`, ent(E, t) !== MOUNT, ent(E, t));
+const bare = load(DB => { DB.intent_mappings.objects.find(o => o.keyword === 'wall hook').synonyms.push('hook'); DB.intent_mappings.objects.find(o => o.keyword === 'wall hook').full_weight_synonyms.push('hook'); });
+check('planted: a bare "hook" phrase would send "hook up a new outlet" to mounting (why every phrase names a hook as a thing)', ent(bare, 'hook up a new outlet') === MOUNT, ent(bare, 'hook up a new outlet'));
 finish();
