@@ -1,0 +1,48 @@
+name: Temporary Authorization check (online)
+
+# G-GOVERN-DEVIATION: the read-only check of the Issue-recorded Temporary Authorizations (TAs). It asks GitHub, so it is NOT part of the application suite (that suite stays
+# network-independent). It fails closed:
+#   standing check   -- every TA record is valid and operator-approved; none is still open past its expiry; nothing that looks like a TA is unlabelled. Hourly, so an expiry is noticed within the hour.
+#   release gate     -- a pull request may rely on a TA only through "Temporary Authorization: #n" and only if that TA is valid, approved, active, in scope and has a sunset; a PR that merely
+#                       mentions an exception, or touches the Charter on one, fails. Runs on every PR, so branch protection can require it.
+# Read-only: it creates nothing, posts nothing and never grants or extends a TA. A red result is a report; it does not by itself withdraw anything already deployed (see the Charter).
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "11 * * * *"
+  issues:
+    types: [opened, edited, labeled, unlabeled, closed, reopened]
+  issue_comment:
+    types: [created, edited, deleted]
+  pull_request:
+    branches: [ "main" ]
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  push:
+    branches: [ "main" ]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: temporary-authorization-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  temporary-authorization:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Every Temporary Authorization record is valid and none is stale
+        run: node test_harness/tools/ta_check.js
+      - name: This pull request relies on no exception, or on a valid active one
+        if: github.event_name == 'pull_request'
+        run: node test_harness/tools/ta_check.js --pr ${{ github.event.pull_request.number }}
