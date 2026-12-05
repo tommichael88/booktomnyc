@@ -67,6 +67,8 @@ function repo() {
   try { const u = execFileSync('git', ['remote', 'get-url', 'origin'], { encoding: 'utf8' }).trim(); const m = /github\.com[/:]([^/]+\/[^/.]+)/.exec(u); if (m) return m[1]; } catch (e) { /* fall through */ }
   return 'tommichael88/booktomnyc';
 }
+// one object (an Issue, a pull request, a repository): `gh` below pages through LISTS
+function ghOne(path) { return JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8', maxBuffer: 64 << 20 })); }
 function gh(path) {
   const all = [];
   for (let page = 1; page <= 20; page++) {
@@ -253,5 +255,5 @@ function main(argv) {
   return 0;
 }
 
-module.exports = { groupQueue, mergedSince, directCommits, learningHistory, outcomeNote, partialRefs, lessonProblems, lintIssue, refProblems, collectRefs, KINDS };
+module.exports = { gh, ghOne, repo, groupQueue, mergedSince, directCommits, learningHistory, outcomeNote, partialRefs, lessonProblems, lintIssue, refProblems, collectRefs, KINDS };
 if (require.main === module) process.exit(main(process.argv.slice(2)));
