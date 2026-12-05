@@ -13,13 +13,18 @@
  *   - the paths are bounded (no wildcard over everything; never the Charter) and the dates are UTC with expiry at most seven days after activation;
  *   - an operator-login comment, unedited, restates the TA id, Rule code(s), activation, expiry and a DIGEST of the material fields. Editing any of them afterwards (a new expiry, a
  *     wider path) changes the digest, so a renewal "by editing the dates" is not authorized. A generic assent matches none of this;
- *   - the sunset is real: runtime paths (qr.html, modules/, api/, btnyc.json) need `automatic-sunset` backed by a listed test that names the TA id and the expiry; anything else may use
- *     `verified-restoration`, which needs an independent verifier and, after expiry, a verifier comment `RESTORATION VERIFIED` (a red CI flag alone restores nothing).
+ *   - the digest also binds the implementer, the test and customer-safety constraints and the evidence, so none can be changed after approval;
+ *   - an early end is only an observable one: the operator's `OPERATOR ENDS TEMPORARY AUTHORIZATION <id>` comment (or closing the Issue); free-text end conditions are refused;
+ *   - the sunset is real: runtime paths (qr.html, modules/, api/, btnyc.json) need `automatic-sunset` backed by a listed test that this check RUNS before and after the expiry; anything else may use
+ *     `verified-restoration`, which needs an independent verifier login and, after the TA ends, that login's unedited `RESTORATION VERIFIED <link>` comment (a red CI flag alone restores nothing).
+ *     Until the Pages deploy job is gated on this check, a TA over a runtime path is refused outright.
  * Past expiry the original Rule governs: the check reports a still-open TA as a failure rather than honouring it, and the PR gate refuses to rely on it.
  *
  * LIMITS (stated, not hidden). GitHub identifies the account, not the person behind it: if an agent can post as the operator's login, this check cannot tell. The mitigation the
  * repository can make is the digest (an approval is bound to exact text) plus unedited-comment and approver-login rules; a separate approver identity, or an Environment with
- * required reviewers on deploy, is the stronger control and is a repository setting, not code. The sunset test is verified to exist and name the TA, not executed here.
+ * required reviewers on deploy, is the stronger control and is a repository setting, not code. The proof test is executed here (before and after expiry), but it is only
+ * as honest as the code it exercises: review of the test is the control for that. Nothing blocks the GitHub Pages deploy job on this check yet, so a deviation in a deployed runtime
+ * path is refused outright (invalid) until the deploy workflow is gated on it: a TA may be relied on for non-runtime paths only today.
  */
 'use strict';
 const crypto = require('crypto');
@@ -51,6 +56,10 @@ const ID_RE = /^TA-\d{8}-\d{2}$/;
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z$/;
 const MAX_MS = 7 * 24 * 3600 * 1000;
 const RUNTIME = ['qr.html', 'modules/', 'api/', 'btnyc.json'];
+const END_RE = /^OPERATOR ENDS TEMPORARY AUTHORIZATION (TA-\d{8}-\d{2})\s*$/;
+const END_EVENTS = ['', 'none', 'issue-closed', 'operator-end'];
+const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
+const EVIDENCE_URL_RE = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:actions\/runs|commit|pull)\/\w+/;
 const APPROVAL_RE = /^OPERATOR AUTHORIZES TEMPORARY AUTHORIZATION (TA-\d{8}-\d{2})\s*$/;
 
 // A TA can never waive these (G-GOVERN-DEVIATION: not the Charter or its amendment power, not verification, evidence, rollback, safety, privacy, security). Conservative on purpose:
@@ -119,7 +128,9 @@ function digestOf(f) {
   const canon = {
     id: norm(f.ta_id), rules: parseRules(f.rules), rule_text: norm(f.rule_text), difference: norm(f.difference), paths: cleanPaths(f.paths).sort(), behavior: norm(f.behavior),
     prohibited: norm(f.prohibited), activation: norm(f.activation), expiry: norm(f.expiry), end_event: norm(f.end_event), mechanism: norm(f.mechanism), proof_test: norm(f.proof_test),
-    restoration: norm(f.restoration), prs: parsePRs(f.prs)
+    restoration: norm(f.restoration), prs: parsePRs(f.prs),
+    // what the operator approved also includes who is accountable, the limits that stay in force, and the evidence the approval rested on: editing any of them afterwards voids it
+    implementer: norm(f.implementer), constraints: norm(f.constraints), evidence: norm(f.evidence)
   };
   return crypto.createHash('sha256').update(JSON.stringify(canon)).digest('hex').slice(0, 16);
 }
@@ -128,6 +139,9 @@ const parsePRs = s => [...new Set([...String(s || '').matchAll(/#(\d+)/g)].map(m
 function approvalText(f) {
   return `OPERATOR AUTHORIZES TEMPORARY AUTHORIZATION ${norm(f.ta_id)}\nRule: ${parseRules(f.rules).join(', ')}\nActivation: ${norm(f.activation)}\nExpiry: ${norm(f.expiry)}\nDigest: ${digestOf(f)}`;
 }
+const editedAfter = c => !!(c.updated_at && c.created_at && Date.parse(c.updated_at) - Date.parse(c.created_at) > 60000);
+// the verifier's GitHub login from the restoration field ("verifier: <login>"), or null
+function verifierOf(f) { const m = /\bverifier\s*[:=]\s*@?([A-Za-z0-9-]+)/i.exec(norm(f.restoration)); return m && LOGIN_RE.test(m[1]) ? m[1] : null; }
 // the operator's approval comment: first line fixed, then the four restated values. Returns { ok, why }.
 function checkApproval(f, comments, approvers) {
   const mine = (comments || []).filter(c => approvers.includes((c.user || {}).login) && APPROVAL_RE.test(String(c.body || '').split('\n')[0]));
@@ -135,8 +149,7 @@ function checkApproval(f, comments, approvers) {
   const want = approvalText(f), reasons = [];
   for (const c of mine) {
     const body = String(c.body || '').replace(/\r/g, '').trim();
-    const edited = c.updated_at && c.created_at && Date.parse(c.updated_at) - Date.parse(c.created_at) > 60000;
-    if (edited) { reasons.push('the approval comment was edited after it was posted'); continue; }
+    if (editedAfter(c)) { reasons.push('the approval comment was edited after it was posted'); continue; }
     if (body !== want) { const dg = /Digest:\s*(\w+)/.exec(body); reasons.push(dg && dg[1] !== digestOf(f) ? 'the approval no longer matches the Issue: a field changed after approval (an edited date or path is not renewed or extended)' : 'the approval does not restate the TA id, Rule, activation, expiry and digest exactly'); continue; }
     return { ok: true, at: c.created_at, by: c.user.login };
   }
@@ -187,29 +200,48 @@ function evaluateTA(record, ctx) {
       const src = ctx.tests.listed.includes(t) ? ctx.tests.read(t) : null;
       if (src == null) P.push(`the sunset proof test ${t} is not a listed, existing test`);
       else if (!src.includes(id) || !src.includes(norm(f.expiry))) P.push(`the sunset proof test ${t} does not name this TA id and its expiry, so it proves nothing about this sunset`);
+      else if (typeof ctx.tests.run !== 'function') P.push(`the sunset proof test ${t} cannot be executed here, so the sunset is unproven`);
+      else if (!Number.isNaN(exp)) {
+        // behavioural proof: the test is RUN at one second before and one second after expiry. A file that merely mentions the id and the date cannot print the right line for both moments.
+        const at = ms => new Date(ms).toISOString().replace(/\.\d+Z$/, 'Z');
+        for (const [when, word] of [[exp - 1000, 'in-force'], [exp + 1000, 'restored']]) {
+          const r = ctx.tests.run(t, ['--ta', id, '--at', at(when)]) || {};
+          if (r.status !== 0 || !new RegExp('^TA-SUNSET ' + word + ' ' + id + '$', 'm').test(String(r.stdout || ''))) { P.push(`the sunset proof test ${t} did not demonstrate "${word}" at ${at(when)} (it must exit 0 and print "TA-SUNSET ${word} ${id}" when run with --ta ${id} --at <time>)`); break; }
+        }
+      }
     }
   }
   if (mech === 'verified-restoration') {
-    if (!real(f.restoration, 25)) P.push('verified-restoration needs an independent verifier and the restoration steps');
-    else if (norm(f.implementer) && new RegExp('\\b' + norm(f.implementer).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'i').test((norm(f.restoration).match(/verifier[:\s]+(\S+)/i) || [])[1] || '')) P.push('the verifier must be independent of the implementer');
+    if (!real(f.restoration, 25) || !verifierOf(f)) P.push('verified-restoration needs an independent verifier (written "verifier: <github-login>") and the restoration steps');
+    else if (norm(f.implementer) && new RegExp('(^|[^A-Za-z0-9-])' + verifierOf(f) + '($|[^A-Za-z0-9-])', 'i').test(norm(f.implementer))) P.push('the verifier must be independent of the implementer');
   }
+  // an early end must be one this check can observe; a free-text condition would be a promise nobody evaluates
+  if (!END_EVENTS.includes(norm(f.end_event).toLowerCase())) P.push('the early end event must be empty, "none", "issue-closed" or "operator-end": a free-text end condition cannot be checked, so it would be a promise nobody evaluates (an operator can always end a TA with an "OPERATOR ENDS TEMPORARY AUTHORIZATION <id>" comment)');
+  // a deviation in deployed code cannot be relied on until the deploy job itself is gated on this check
+  if (touchesRuntime(paths) && ctx.deployGated !== true) P.push('a deviation in a deployed runtime path cannot be relied on yet: the GitHub Pages deploy job is not gated on the temporary-authorization check, so nothing would stop or withdraw it');
   // approval (a request is not a grant)
   const ap = checkApproval(f, comments, ctx.approvers);
   if (!ap.ok) P.push(ap.why);
   else if (!Number.isNaN(act) && Date.parse(ap.at) > act) P.push('the approval was given after the stated activation: it cannot authorize a period that has begun');
+  // the operator's end comment (observable, unedited, after the approval and before expiry) ends the TA early
+  const ended = ap.ok && comments.some(c => ctx.approvers.includes((c.user || {}).login) && (END_RE.exec(String(c.body || '').split('\n')[0]) || [])[1] === id && !editedAfter(c) && Date.parse(c.created_at) >= Date.parse(ap.at) && Date.parse(c.created_at) <= now);
+  const endedAt = ended ? Math.min(...comments.filter(c => ctx.approvers.includes((c.user || {}).login) && (END_RE.exec(String(c.body || '').split('\n')[0]) || [])[1] === id && !editedAfter(c) && Date.parse(c.created_at) >= Date.parse(ap.at)).map(c => Date.parse(c.created_at))) : NaN;
   // state
   let state;
   if (P.length === 1 && !ap.ok && !Number.isNaN(act) && now < act) state = 'draft';   // a well-formed request still waiting for the operator
   else if (P.length) state = 'invalid';
   else if (!open && now < exp) state = 'withdrawn';
+  else if (ended && now < exp) state = 'withdrawn';
   else if (now < act) state = 'pending';
   else if (now < exp) state = 'active';
   else state = 'expired';
   if (state === 'expired' || (state === 'invalid' && !Number.isNaN(exp) && now >= exp)) {
     if (open) P.push('expired but the Issue is still open: the original Rule governs now; close it with the restoration evidence (a stale record is not an extension)');
     if (mech === 'verified-restoration') {
-      const ver = comments.find(c => /^RESTORATION VERIFIED\b/.test(String(c.body || '')) && /https?:\/\/|#\d+/.test(String(c.body || '')));
-      if (!ver) P.push('expired without a "RESTORATION VERIFIED" comment (with its evidence link) from the independent verifier');
+      // the named verifier (not any commenter), unedited, after the TA ended (expiry or the operator's earlier end), with a link to a run, commit or PR
+      const who = (verifierOf(f) || '').toLowerCase(), from = Math.min(exp, Number.isNaN(endedAt) ? Infinity : endedAt);
+      const ver = comments.find(c => /^RESTORATION VERIFIED\b/.test(String(c.body || '')) && EVIDENCE_URL_RE.test(String(c.body || '')) && who && String((c.user || {}).login || '').toLowerCase() === who && !editedAfter(c) && Date.parse(c.created_at) >= from);
+      if (!ver) P.push(`expired without a "RESTORATION VERIFIED <link to a run, commit or PR>" comment from the named verifier (${verifierOf(f) || 'none named'}), unedited and posted after the TA ended`);
     }
     if (state === 'invalid') state = 'expired';
   }
@@ -267,6 +299,15 @@ function readCharter(html) {
   return { codes, text };
 }
 
+// Reads and RUNS listed tests only (offline, with a timeout); the checker uses the exit status and output. Exported so the contract test can exercise the real runner.
+function testRunner(root, listed) {
+  const fs = require('fs'), path = require('path');
+  return {
+    read: n => { try { return fs.readFileSync(path.join(root, 'test_harness', n), 'utf8'); } catch (e) { return null; } },
+    run: (n, args) => { if (!listed.includes(n)) return null; const r = require('child_process').spawnSync(process.execPath, [path.join(root, 'test_harness', n), ...args], { cwd: root, encoding: 'utf8', timeout: 60000 }); return { status: r.status, stdout: r.stdout }; }
+  };
+}
+
 // ---- CLI -------------------------------------------------------------------------------------------------------------------------------------------------------
 function main(argv) {
   const fs = require('fs'), path = require('path');
@@ -275,7 +316,10 @@ function main(argv) {
   const charter = readCharter(fs.readFileSync(path.join(ROOT, 'PROJECT_CHARTER.html'), 'utf8'));
   const master = JSON.parse(fs.readFileSync(path.join(ROOT, 'test_harness/MASTER_TEST_SUITE.json'), 'utf8'));
   const approvers = (process.env.BTNYC_TA_APPROVERS ? process.env.BTNYC_TA_APPROVERS.split(',') : [wq.ghOne(`repos/${R}`).owner.login]).map(s => s.trim()).filter(Boolean);
-  const ctx = { charter, approvers, now: new Date(), tests: { listed: master.test_files, read: n => { try { return fs.readFileSync(path.join(ROOT, 'test_harness', n), 'utf8'); } catch (e) { return null; } } } };
+  const wfText = (() => { try { return fs.readFileSync(path.join(ROOT, '.github/workflows/jekyll-gh-pages.yml'), 'utf8'); } catch (e) { return ''; } })();
+  // the deploy job is gated only if the Pages workflow defines a job that runs this check and the deploy job needs it
+  const deployGated = /^\s{2}temporary-authorization:\s*$/m.test(wfText) && /ta_check\.js/.test(wfText) && /needs:[^\n]*temporary-authorization/.test(wfText);
+  const ctx = { charter, approvers, now: new Date(), deployGated, tests: Object.assign({ listed: master.test_files }, testRunner(ROOT, master.test_files)) };
   const load = n => { try { const issue = wq.ghOne(`repos/${R}/issues/${n}`); if (issue.pull_request) return null; return { issue, comments: wq.gh(`repos/${R}/issues/${n}/comments`) }; } catch (e) { return null; } };
   const cmd = argv[0] && !argv[0].startsWith('--') ? argv[0] : '';
   if (cmd === 'digest') {
@@ -315,5 +359,5 @@ function main(argv) {
   return bad ? 1 : 0;
 }
 
-module.exports = { FIELDS, LABEL, MECHANISMS, NON_WAIVABLE, parseFields, parseRules, looksLikeTA, pathMatches, pathProblems, digestOf, approvalText, checkApproval, evaluateTA, prGate, summarize, checkAll, readCharter, touchesRuntime };
+module.exports = { testRunner, verifierOf, END_EVENTS, FIELDS, LABEL, MECHANISMS, NON_WAIVABLE, parseFields, parseRules, looksLikeTA, pathMatches, pathProblems, digestOf, approvalText, checkApproval, evaluateTA, prGate, summarize, checkAll, readCharter, touchesRuntime };
 if (require.main === module) process.exit(main(process.argv.slice(2)));

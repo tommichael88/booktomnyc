@@ -12,8 +12,12 @@
  *   prohibited waivers (a test, evidence, privacy, a governance Rule); a permanent change; the Charter inside a TA PR; an unlabelled or duplicate record; restoration never verified.
  *   positives: a bounded TA with verified restoration, one with an automatic sunset on a runtime path, a draft awaiting the operator, and a PR relying on no exception.
  *
- * NOT COVERED (named): that the online workflow ran (its runs are the evidence); that a sunset test PASSES (it is verified to be listed, to exist and to name the TA; the
- * application suite runs it); and who is behind the operator's GitHub login (see the header of ta_check.js).  Exit 0 = contract holds.
+ * QA round 1 (PR 114, head 112f432) added: the approval digest binds the implementer, the safety constraints and the evidence; an early end is only an observable one (the operator's
+ * end comment) and ends the TA; a restoration is verified only by the NAMED verifier, unedited, after the TA ended, with a link to a run/commit/PR; a sunset proof test is RUN before and
+ * after expiry (a comment that names the id and date proves nothing); a deviation in a deployed runtime path is refused until the Pages deploy job is gated on the check.
+ *
+ * NOT COVERED (named): that the online workflow ran (its runs are the evidence); that the code a sunset test exercises really reverts in production (the test's own review is the
+ * control); that the deploy job is gated (it is not yet: runtime-path TAs are refused until it is); and who is behind the operator's GitHub login (see the header of ta_check.js).  Exit 0 = contract holds.
  */
 'use strict';
 const fs = require('fs'), path = require('path'), Module = require('module');
@@ -29,8 +33,20 @@ const QUOTE = 'Never show a more exact price than the resolved scope and evidenc
 const OP = 'operator-login';
 const ID = 'TA-20261205-01';
 const SUNSET_TEST = 'verify_ta_example_sunset.js';
-const tests = { listed: [SUNSET_TEST, 'verify_other.js'], read: n => n === SUNSET_TEST ? `// ${ID} reverts to the compliant path at 2026-12-08T14:00:00Z\n` : n === 'verify_other.js' ? '// nothing relevant\n' : null };
-const ctx = (extra) => ({ charter, approvers: [OP], now: NOW, tests, ...extra });
+const EXPIRY = '2026-12-08T14:00:00Z';
+// planted proof tests, served by a fake runner that follows the protocol: `--ta <id> --at <time>` prints "TA-SUNSET in-force <id>" before expiry and "TA-SUNSET restored <id>" after
+const protocolLine = args => { const at = Date.parse(args[args.indexOf('--at') + 1]); return `TA-SUNSET ${at < Date.parse(EXPIRY) ? 'in-force' : 'restored'} ${ID}\n`; };
+const SRC = {
+  [SUNSET_TEST]: `// ${ID} reverts to the compliant path at ${EXPIRY}\n`, 'verify_other.js': '// nothing relevant\n',
+  'verify_comment_only.js': `// ${ID} ${EXPIRY}: a comment that names both and tests nothing\n`,
+  'verify_never_restores.js': `// ${ID} ${EXPIRY}\nconsole.log('x');\n`, 'verify_crashes.js': `// ${ID} ${EXPIRY}\n`
+};
+const RUN = {
+  [SUNSET_TEST]: a => ({ status: 0, stdout: protocolLine(a) }), 'verify_other.js': a => ({ status: 0, stdout: protocolLine(a) }), 'verify_comment_only.js': () => ({ status: 0, stdout: 'ok\n' }),
+  'verify_never_restores.js': () => ({ status: 0, stdout: `TA-SUNSET in-force ${ID}\n` }), 'verify_crashes.js': a => ({ status: 1, stdout: protocolLine(a) })
+};
+const tests = { listed: Object.keys(SRC), read: n => SRC[n] === undefined ? null : SRC[n], run: (n, a) => RUN[n] ? RUN[n](a) : null };
+const ctx = (extra) => ({ charter, approvers: [OP], now: NOW, tests, deployGated: true, ...extra });
 
 // ---- builders -----------------------------------------------------------------------------------------------------------------------------------------------
 const base = (o = {}) => ({
@@ -206,6 +222,60 @@ console.log('\n9. The command line, end to end (a fake gh serves canned REST res
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+// ---- QA round 1 falsifiers ----------------------------------------------------------------------------------------------------------------------------------
+console.log('\n11. QA round 1 (PR 114): fields the operator approved cannot change; an early end is observable; a restoration has an identity; a sunset is run, not read');
+for (const [what, edit] of [['the accountable implementer', { implementer: 'Somebody Else (other lane)' }], ['the test and customer-safety constraints', { constraints: 'None needed; the suite may be red while this runs.' }], ['the evidence the approval rested on', { evidence: 'PR #500 and an unrelated link, #499 removed' }]]) {
+  check(`planted: editing ${what} after approval voids the approval`, refused(TA.evaluateTA({ issue: issue(base(edit)), comments: [comment(TA.approvalText(base()))] }, ctx()), /field changed after approval/));
+}
+check('the digest changes with each of those three fields', ['implementer', 'constraints', 'evidence'].every(k => TA.digestOf(base()) !== TA.digestOf(base({ [k]: base()[k] + ' (changed)' }))));
+// the early end
+for (const text of ['when the release ships', 'after the support call', 'a fix lands, maybe']) check(`planted: a free-text early end ("${text}") is refused: nothing could observe it`, refused(ev(base({ end_event: text })), /early end event must be/));
+check('the observable early-end values are accepted (empty, none, issue-closed, operator-end)', ['', 'none', 'issue-closed', 'operator-end'].every(v => ev(base({ end_event: v })).state === 'active'));
+const endText = `OPERATOR ENDS TEMPORARY AUTHORIZATION ${ID}`;
+const withEnd = (c, o) => TA.evaluateTA(rec(base(), { comments: [comment(TA.approvalText(base())), c] }), ctx(o));
+check('planted: the operator\'s end comment ends the TA at once: withdrawn, not active, and a PR cannot rely on it', (r => r.state === 'withdrawn' && TA.prGate(okPR, load({ issue: issue(base()), comments: [comment(TA.approvalText(base())), comment(endText, { at: '2026-12-06T08:00:00Z' })] }), ctx()).some(p => /withdrawn, not active/.test(p)))(withEnd(comment(endText, { at: '2026-12-06T08:00:00Z' }))));
+check('an end comment from someone who is not the operator ends nothing', withEnd(comment(endText, { by: 'implementer-agent', at: '2026-12-06T08:00:00Z' })).state === 'active');
+check('an end comment that was edited ends nothing (the same rule as the approval)', withEnd(comment(endText, { at: '2026-12-06T08:00:00Z', upd: '2026-12-06T09:00:00Z' })).state === 'active');
+check('an end comment naming another TA ends nothing', withEnd(comment(endText.replace('-01', '-02'), { at: '2026-12-06T08:00:00Z' })).state === 'active');
+check('an end comment posted before the approval ends nothing (it cannot pre-cancel a grant)', TA.evaluateTA(rec(base(), { comments: [comment(endText, { at: '2026-12-05T12:00:00Z' }), comment(TA.approvalText(base()))] }), ctx()).state === 'active');
+// restoration identity and timing
+const goodLink = 'RESTORATION VERIFIED https://github.com/o/r/actions/runs/9';
+const restored = (c, o) => TA.evaluateTA(rec(base(), { state: 'closed', comments: [comment(TA.approvalText(base())), c] }), ctx({ ...late, ...o }));
+check('a restoration by the named verifier, unedited, after expiry, with a run link is clean history', restored(comment(goodLink, { by: 'reviewer-x', at: '2026-12-08T15:00:00Z' })).problems.length === 0);
+check('planted: RESTORATION VERIFIED from someone who is not the named verifier does not count', has(restored(comment(goodLink, { by: 'implementer-agent', at: '2026-12-08T15:00:00Z' })), /RESTORATION VERIFIED/));
+check('planted: not even the operator login can stand in for the named verifier', has(restored(comment(goodLink, { by: OP, at: '2026-12-08T15:00:00Z' })), /RESTORATION VERIFIED/));
+check('planted: a verification posted before the TA ended (before restoration could have happened) does not count', has(restored(comment(goodLink, { by: 'reviewer-x', at: '2026-12-07T10:00:00Z' })), /RESTORATION VERIFIED/));
+check('planted: a verification with no link to a run, commit or PR does not count', ['RESTORATION VERIFIED looks fine to me', 'RESTORATION VERIFIED see #12', 'RESTORATION VERIFIED https://example.com/proof'].every(t => has(restored(comment(t, { by: 'reviewer-x', at: '2026-12-08T15:00:00Z' })), /RESTORATION VERIFIED/)));
+check('planted: an edited verification does not count', has(restored(comment(goodLink, { by: 'reviewer-x', at: '2026-12-08T15:00:00Z', upd: '2026-12-09T08:00:00Z' })), /RESTORATION VERIFIED/));
+check('after an early operator end, the verification counts from the end, not from the expiry', (r => r.problems.length === 0)(TA.evaluateTA(rec(base(), { state: 'closed', comments: [comment(TA.approvalText(base())), comment(endText, { at: '2026-12-06T08:00:00Z' }), comment(goodLink, { by: 'reviewer-x', at: '2026-12-06T10:00:00Z' })] }), ctx(late))));
+check('planted: verified-restoration with no verifier login named is refused', refused(ev(base({ restoration: 'Revert commit abc123 and re-run the price golden master; somebody confirms with a run link.' })), /needs an independent verifier/));
+check('the verifier is compared as a login, not a substring: a verifier whose name merely appears in the implementer\'s is still independent', !has(ev(base({ implementer: 'reviewer-xavier (lane)', restoration: 'verifier: reviewer-x. Revert commit abc123 and re-run the price golden master end to end.' })), /independent of the implementer/));
+// the sunset is run
+const auto = (proof, o) => ev(base({ paths: 'modules/example_module.js', mechanism: 'automatic-sunset', proof_test: proof, restoration: '' }), o);
+check('the honest proof test (in force before expiry, restored after) is accepted', auto(SUNSET_TEST).state === 'active');
+check('planted: a COMMENT-ONLY proof test that names the TA id and the expiry but demonstrates nothing is refused', refused(auto('verify_comment_only.js'), /did not demonstrate "in-force"/));
+check('planted: a proof test that never restores (still in force after expiry) is refused', refused(auto('verify_never_restores.js'), /did not demonstrate "restored"/));
+check('planted: a proof test that exits non-zero is refused', refused(auto('verify_crashes.js'), /did not demonstrate/));
+check('planted: a checker that cannot execute tests leaves the sunset unproven (fail closed)', refused(TA.evaluateTA(rec(base({ paths: 'modules/example_module.js', mechanism: 'automatic-sunset', proof_test: SUNSET_TEST, restoration: '' })), { ...ctx(), tests: { listed: tests.listed, read: tests.read } }), /cannot be executed here/));
+{ // the real runner, against real files: a protocol-following test, a comment-only test, and a test that is not listed
+  const os = require('os'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-sunset-')); fs.mkdirSync(path.join(dir, 'test_harness'));
+  const arg = `const a=process.argv,at=Date.parse(a[a.indexOf('--at')+1]);`;
+  fs.writeFileSync(path.join(dir, 'test_harness', 'verify_real_sunset.js'), `// ${ID} ${EXPIRY}\n${arg}\nconst inForce = at < Date.parse('${EXPIRY}');\nconsole.log('TA-SUNSET ' + (inForce ? 'in-force' : 'restored') + ' ${ID}');\n`);
+  fs.writeFileSync(path.join(dir, 'test_harness', 'verify_real_comment.js'), `// ${ID} ${EXPIRY} -- names both, runs nothing\n`);
+  fs.writeFileSync(path.join(dir, 'test_harness', 'verify_unlisted.js'), `// ${ID} ${EXPIRY}\nconsole.log('TA-SUNSET in-force ${ID}');\n`);
+  const listed = ['verify_real_sunset.js', 'verify_real_comment.js'], runner = TA.testRunner(dir, listed), real = { listed, ...runner };
+  const realEv = proof => TA.evaluateTA(rec(base({ paths: 'modules/example_module.js', mechanism: 'automatic-sunset', proof_test: proof, restoration: '' })), { ...ctx(), tests: real });
+  check('the real runner executes a listed proof test twice and accepts one that follows the protocol', realEv('verify_real_sunset.js').state === 'active', JSON.stringify(realEv('verify_real_sunset.js').problems));
+  check('planted: the real runner refuses a file that only names the id and the expiry', refused(realEv('verify_real_comment.js'), /did not demonstrate/));
+  check('the real runner never executes a test that is not listed', runner.run('verify_unlisted.js', ['--ta', ID, '--at', '2026-12-07T00:00:00Z']) === null);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+// the deploy gate
+check('planted: a deviation in a deployed runtime path is refused until the Pages deploy job is gated on this check', (r => r.state !== 'active' && has(r, /deploy job is not gated/))(TA.evaluateTA(rec(rt), ctx({ deployGated: false }))));
+check('... and a PR cannot rely on it either', TA.prGate({ ...okPR, files: ['modules/example_module.js'] }, load(rec(rt)), ctx({ deployGated: false })).some(p => /not gated|not active/.test(p)));
+check('a non-runtime TA does not need the deploy gate', ev(base(), {}, { deployGated: false }).state === 'active');
+check('the Pages workflow is not gated on this check today, and the checker says so (the standing limit, stated and not hidden)', !/ta_check\.js/.test(read('.github/workflows/jekyll-gh-pages.yml')));
+
 // ---- mutations ----------------------------------------------------------------------------------------------------------------------------------------------
 console.log('\n10. Mutations: delete each protective line and the planted case must turn red');
 const srcPath = path.join(__dirname, 'tools', 'ta_check.js'), src = fs.readFileSync(srcPath, 'utf8');
@@ -215,7 +285,7 @@ const accepted = (M, r, c) => { const x = M.evaluateTA(r, ctx(c)); return x.stat
 const MUT = [
   ['approval digest not compared (a renewal by editing the dates would stand)', "if (body !== want) {", 'if (false) {', M => accepted(M, { issue: issue(renewed), comments: [comment(TA.approvalText(base()))] })],
   ['any commenter counts as the operator', "approvers.includes((c.user || {}).login) &&", '', M => accepted(M, { issue: issue(base()), comments: [comment(TA.approvalText(base()), { by: 'implementer-agent' })] })],
-  ['an edited approval comment still counts', "if (edited) {", 'if (false) {', M => accepted(M, { issue: issue(base()), comments: [comment(TA.approvalText(base()), { upd: '2026-12-05T20:00:00Z' })] })],
+  ['an edited approval comment still counts', "if (editedAfter(c)) {", 'if (false) {', M => accepted(M, { issue: issue(base()), comments: [comment(TA.approvalText(base()), { upd: '2026-12-05T20:00:00Z' })] })],
   ['seven-day maximum not enforced', 'exp - act > MAX_MS', 'false', M => accepts(M, base({ expiry: '2026-12-20T14:00:00Z' }))],
   ['an expired but open TA is honoured', "if (open) P.push('expired but the Issue is still open", "if (false) P.push('expired but the Issue is still open", M => M.evaluateTA(rec(rt), ctx(late)).problems.length === 0],
   ['non-waivable Rules not blocked', 'const nw = NON_WAIVABLE.find(([re]) => re.test(r));', 'const nw = null;', M => accepts(M, base({ rules: 'R-TEST-CANFAIL' }))],
@@ -231,6 +301,14 @@ const MUT = [
   ['the PR need not be listed on the TA', "if (!prs.includes(pr.number))", 'if (false)', M => M.prGate({ ...okPR, number: 777 }, load(rec(base())), ctx()).length === 0],
   ['the explicit Charter refusal is dropped (the scope check remains as a second guard)', "if (/(^|\\/)PROJECT_CHARTER\\.html$/.test(file)) P.push(`this PR changes", "if (false) P.push(`this PR changes", M => M.prGate({ number: 500, body: 'Temporary Authorization: #501', files: ['test_harness/tools/example_tool.js', 'PROJECT_CHARTER.html'] }, load(rec(base())), ctx()).every(p => !/cannot change the Charter/.test(p))],
   ['restoration need not be verified after expiry', "if (!ver) P.push(", 'if (false) P.push(', M => M.evaluateTA(rec(base(), { state: 'closed' }), ctx(late)).problems.length === 0]
+  ,['the digest no longer binds implementer, constraints and evidence', "implementer: norm(f.implementer), constraints: norm(f.constraints), evidence: norm(f.evidence)", "_nothing: 0", M => accepted(M, { issue: issue(base({ constraints: 'None needed; the suite may be red while this runs.' })), comments: [comment(M.approvalText(base()))] })]
+  ,['a free-text early end is accepted', "if (!END_EVENTS.includes(norm(f.end_event).toLowerCase()))", "if (false)", M => accepts(M, base({ end_event: 'when the release ships' }))]
+  ,['the operator\'s end comment is ignored', "else if (ended && now < exp) state = 'withdrawn';", "", M => M.evaluateTA(rec(base(), { comments: [comment(TA.approvalText(base())), comment(`OPERATOR ENDS TEMPORARY AUTHORIZATION ${ID}`, { at: '2026-12-06T08:00:00Z' })] }), ctx()).state === 'active']
+  ,['any commenter can verify the restoration', "String((c.user || {}).login || '').toLowerCase() === who", "true", M => M.evaluateTA(rec(base(), { state: 'closed', comments: [comment(TA.approvalText(base())), comment('RESTORATION VERIFIED https://github.com/o/r/actions/runs/9', { by: 'implementer-agent', at: '2026-12-08T15:00:00Z' })] }), ctx(late)).problems.length === 0]
+  ,['a verification may be posted before the TA ended', "Date.parse(c.created_at) >= from)", "true)", M => M.evaluateTA(rec(base(), { state: 'closed', comments: [comment(TA.approvalText(base())), comment('RESTORATION VERIFIED https://github.com/o/r/actions/runs/9', { by: 'reviewer-x', at: '2026-12-07T10:00:00Z' })] }), ctx(late)).problems.length === 0]
+  ,['a verification needs no evidence link', "EVIDENCE_URL_RE.test(String(c.body || '')) && who", "who", M => M.evaluateTA(rec(base(), { state: 'closed', comments: [comment(TA.approvalText(base())), comment('RESTORATION VERIFIED looks fine', { by: 'reviewer-x', at: '2026-12-08T15:00:00Z' })] }), ctx(late)).problems.length === 0]
+  ,['the sunset proof test is not run (the strings alone are enough)', "else if (!Number.isNaN(exp)) {\n        // behavioural proof", "else if (false) {\n        // behavioural proof", M => accepts(M, { ...rt, proof_test: 'verify_comment_only.js' })]
+  ,['a runtime-path deviation does not need the deploy gate', "if (touchesRuntime(paths) && ctx.deployGated !== true)", "if (false)", M => M.evaluateTA(rec(rt), ctx({ deployGated: false })).state === 'active']
 ];
 for (const [name, from, to, bad] of MUT) {
   const M = mutant(from, to);
