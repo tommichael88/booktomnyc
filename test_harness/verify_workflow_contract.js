@@ -144,6 +144,23 @@ check('a lesson form exists, carries the lesson label and asks for the learning 
 check('CLAUDE.md points a new session at the lessons view', /--lessons/.test(read('CLAUDE.md')) && /Outcome \/ learning/.test(read('CLAUDE.md')));
 check('the work-item form asks for observed state, outcome and done-when', ['observed', 'outcome', 'done'].every(k => new RegExp('id:\\s*' + k).test(read('.github/ISSUE_TEMPLATE/work-item.yml'))));
 
+// The operator's answer form (btnyc_responses) is built from the question format in CLAUDE.md: losing or bending it silently breaks the form.
+const questionFormatProblems = doc => {
+  const ex = (doc.split(/^## Operator questions.*$/m)[1] || '').match(/```markdown\n([\s\S]*?)\n```/);
+  if (!ex) return ['CLAUDE.md has no "Operator questions" example'];
+  const [ask, reply = ''] = ex[1].split(/^### TL;DR — OPERATOR RESPONSE$/m);
+  const p = reply ? [] : ['no TL;DR block'];
+  for (const m of reply.matchAll(/`(123(?: [a-z]+)?): ([^`]+)`/g)) {
+    if (!new RegExp(`^### Decision ${m[1]}: \\S`, 'm').test(ask)) p.push(`reply ${m[1]} has no Decision heading`);
+    if (/^[A-Z]\b/.test(m[2]) && !new RegExp(`^- \\*\\*${m[2][0]}\\b`, 'm').test(ask)) p.push(`choice ${m[2][0]} has no bullet`);
+  }
+  if (!/`123: /.test(reply)) p.push('no backticked reply');
+  return p;
+};
+const claude = read('CLAUDE.md');
+check('CLAUDE.md fixes the operator question format, and its example is well formed', questionFormatProblems(claude).length === 0, questionFormatProblems(claude).join(' | '));
+check('planted: a removed section, a renamed TL;DR block and a choice without its bullet are each reported', [claude.replace('## Operator questions', '## Questions'), claude.replace('### TL;DR — OPERATOR RESPONSE', '### Summary'), claude.replace('- **B: a dedicated', '- a dedicated')].every(d => questionFormatProblems(d).length > 0));
+
 // ---- 5. the views ---------------------------------------------------------------------------------------------------------------------------------------------
 console.log('\n5. The on-demand views');
 const issues = [
